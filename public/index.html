@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>31 Numara Online</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; background:#0f172a; color:#e2e8f0; margin:0; padding:14px; }
+    .app { max-width:680px; margin:0 auto; display:grid; gap:12px; }
+    .card { background:#1e293b; border-radius:14px; padding:14px; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; }
+    input, button { padding:11px 12px; border-radius:10px; border:1px solid #334155; background:#0f172a; color:#fff; font-size:15px; }
+    input { flex:1; min-width:130px; }
+    button { background:#2563eb; border-color:#3b82f6; font-weight:700; cursor:pointer; }
+    button.green { background:#10b981; border-color:#34d399; color:#0f172a; }
+    .secret { background:#0b1324; border:1px solid #38bdf8; border-radius:10px; padding:10px; margin-top:10px; font-size:14px; }
+    .grid { display:grid; grid-template-columns: repeat(5, 1fr); gap:8px; margin-top:10px; }
+    .num { padding:16px 0; text-align:center; border-radius:12px; background:#334155; font-weight:800; font-size:17px; touch-action:manipulation; user-select:none; }
+    .num.mine { outline:3px solid #38bdf8; }
+    .num.locked-choice { opacity:0.65; }
+    .num.called { background:#f59e0b; color:#0f172a; }
+    .num.found { background:#10b981; color:#0f172a; }
+    .num.clash { background:#ef4444; color:#fff; }
+    .players { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+    .pill { font-size:12px; padding:5px 9px; border-radius:999px; background:#0f172a; border:1px solid #475569; }
+    .pill.turn { border-color:#fbbf24; color:#fde68a; }
+    .pill.offline { opacity:0.5; border-style:dashed; }
+    .log { max-height:160px; overflow:auto; font-size:12px; background:#0f172a; padding:10px; border-radius:10px; display:grid; gap:4px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div id="lobbyCard" class="card">
+      <h2 style="margin:0 0 10px;">31 Numara — Online Oda</h2>
+      <div class="row" style="margin-bottom:8px;">
+        <input id="nameInput" placeholder="Adın" />
+        <input id="maxInput" type="number" min="2" max="15" value="15" style="max-width:90px;" />
+      </div>
+      <div class="row" style="margin-bottom:8px;">
+        <button id="createBtn" class="green" style="flex:1;">Oda Kur</button>
+      </div>
+      <div class="row">
+        <input id="codeInput" placeholder="Oda Kodu" style="text-transform:uppercase;" />
+        <button id="joinBtn">Katıl</button>
+      </div>
+    </div>
+
+    <div id="gameCard" class="card" style="display:none;">
+      <div class="row" style="justify-content:space-between; align-items:center;">
+        <div><strong>Oda:</strong> <span id="roomCode"></span> · <span id="phaseLabel"></span></div>
+        <button id="startBtn" class="green" style="display:none; padding:8px 12px;">Oyunu Başlat</button>
+      </div>
+      <div id="turnLabel" style="margin-top:6px; font-size:14px; color:#93c5fd;"></div>
+      <div id="mySecret" class="secret">Kendi numaran: henüz seçilmedi</div>
+      <div id="players" class="players"></div>
+      <div id="board" class="grid"></div>
+    </div>
+
+    <div class="card">
+      <div style="font-size:13px; font-weight:700; margin-bottom:6px;">Ortak Kayıt</div>
+      <div id="log" class="log"></div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    let state = null;
+    const $ = id => document.getElementById(id);
+    const STORAGE_KEY = 'otuzbir_session_v1';
+
+    function saveSession(code, token) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ code, token }));
+    }
+
+    function loadSession() {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      } catch {
+        return null;
+      }
+    }
+
+    function addLog(msg) {
+      if (!msg) return;
+      const d = document.createElement('div');
+      d.textContent = msg;
+      $('log').prepend(d);
+    }
+
+    socket.on('connect', () => {
+      const saved = loadSession();
+      if (saved && saved.code && saved.token) {
+        socket.emit('rejoin_room', saved);
+      }
+    });
+
+    socket.on('rejoin_failed', () => {
+      localStorage.removeItem(STORAGE_KEY);
+    });
+
+    $('createBtn').onclick = () => socket.emit('create_room', { name: $('nameInput').value, maxPlayers: $('maxInput').value });
+    $('joinBtn').onclick = () => socket.emit('join_room', { code: $('codeInput').value, name: $('nameInput').value });
+    $('startBtn').onclick = () => socket.emit('start_game');
+
+    socket.on('error_msg', m => alert(m));
+    socket.on('room_state', (payload) => {
+      state = payload;
+      if (payload.room?.code && payload.you?.token) {
+        saveSession(payload.room.code, payload.you.token);
+      }
+      addLog(payload.log);
+      render();
+    });
+
+    function render() {
+      if (!state) return;
+      const { room, you } = state;
+      $('lobbyCard').style.display = 'none';
+      $('gameCard').style.display = 'block';
+      $('roomCode').textContent = room.code;
+      $('phaseLabel').textContent = `Havuz 1–${room.poolSize} · ${room.phase}`;
+      $('startBtn').style.display = (room.hostId === you.id && room.phase !== 'call') ? 'inline-block' : 'none';
+
+      const turnPlayer = room.players.find(p => p.id === room.currentTurnPlayerId);
+      if (room.phase === 'choose') {
+        $('turnLabel').textContent = you.myNumber !== null
+          ? 'Numaran kilitlendi. Diğer oyuncuların seçmesini bekle.'
+          : '1. Aşama: Kendi numaranı seç (sadece sen görürsün, oyun bitene kadar değişmez).';
+      } else if (room.phase === 'call') {
+        $('turnLabel').textContent = turnPlayer
+          ? (turnPlayer.id === you.id ? 'SIRA SENDE! Ortak tahtadan bir numara işaretle.' : `İşaretleme sırası: ${turnPlayer.name}`)
+          : '';
+      } else if (room.phase === 'done') {
+        $('turnLabel').textContent = 'Oyun bitti! Oda kurucusu yeni oyun başlatabilir.';
+      } else {
+        $('turnLabel').textContent = `${room.players.length}/${room.maxPlayers} oyuncu lobide.`;
+      }
+
+      $('mySecret').textContent = you.myNumber !== null
+        ? `🔒 Kendi numaran (kilitli, sadece sana özel): #${you.myNumber}`
+        : 'Kendi numaran: henüz seçilmedi';
+
+      $('players').innerHTML = room.players.map(p => {
+        const isTurn = p.id === room.currentTurnPlayerId && room.phase === 'call';
+        const offClass = !p.connected ? 'offline' : '';
+        const tag = !p.active
+          ? (p.role === 'winner' ? 'kazandı/seyirci' : 'seyirci')
+          : (p.hasPicked ? 'seçti' : 'bekliyor');
+        const connTag = !p.connected ? ' · kopuk' : '';
+        return `<span class="pill ${isTurn ? 'turn' : ''} ${offClass}">${p.name} (${tag}${connTag})</span>`;
+      }).join('');
+
+      const board = $('board');
+      board.innerHTML = '';
+      for (let n = 1; n <= room.poolSize; n++) {
+        const btn = document.createElement('div');
+        btn.className = 'num';
+        btn.textContent = n;
+        if (you.myNumber === n) btn.classList.add('mine');
+        if (room.phase === 'choose' && you.myNumber !== null && you.myNumber !== n) {
+          btn.classList.add('locked-choice');
+        }
+        if (room.clashNums.includes(n)) btn.classList.add('clash');
+        else if (room.foundNums.includes(n)) btn.classList.add('found');
+        else if (room.calledNums.includes(n)) btn.classList.add('called');
+
+        btn.onclick = () => {
+          if (room.phase === 'choose' && you.active) {
+            if (you.myNumber !== null) {
+              return alert('Numaran kilitlendi; oyun sonuçlanana kadar değiştiremezsin.');
+            }
+            socket.emit('pick_my_number', { num: n });
+          } else if (room.phase === 'call' && you.active) {
+            socket.emit('call_number', { num: n });
+          }
+        };
+        board.appendChild(btn);
+      }
+    }
+  </script>
+</body>
+</html>
+
