@@ -1,0 +1,299 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const crypto = require('crypto');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+app.use(express.static('public'));
+
+const rooms = new Map();
+const RECONNECT_GRACE_MS = 90 * 1000;
+
+function createRoom(code, hostId, maxPlayers = 15) {
+  return {
+    code,
+    hostId,
+    maxPlayers: Math.min(15, Math.max(2, Number(maxPlayers) || 15)),
+    phase: 'lobby', // 'lobby' | 'choose' | 'call' | 'done'
+    poolSize: 31,
+    turnIndex: 0,
+    calledNums: [],
+    foundNums: [],
+    clashNums: [],
+    tieBreakUsed: false,
+    players: [] // { id, token, socketId, name, active, connected, disconnectTimer, role, myNumber }
+  };
+}
+
+function activePlayers(room) {
+  return room.players.filter(p => p.active);
+}
+
+function publicRoomState(room) {
+  const act = activePlayers(room);
+  const currentTurnPlayer = act.length ? act[room.turnIndex % act.length] : null;
+  return {
+    code: room.code,
+    hostId: room.hostId,
+    maxPlayers: room.maxPlayers,
+    phase: room.phase,
+    poolSize: room.poolSize,
+    calledNums: room.calledNums,
+    foundNums: room.foundNums,
+    clashNums: room.clashNums,
+    currentTurnPlayerId: currentTurnPlayer ? currentTurnPlayer.id : null,
+    players: room.players.map(p => ({
+      id: p.id,
+      name: p.name,
+      active: p.active,
+      connected: p.connected,
+      role: p.role,
+      hasPicked: p.myNumber !== null
+    }))
+  };
+}
+
+function broadcastRoom(room, logMessage) {
+  room.players.forEach(p => {
+    if (!p.socketId || !p.connected) return;
+    const sock = io.sockets.sockets.get(p.socketId);
+    if (!sock) return;
+    sock.emit('room_state', {
+      room: publicRoomState(room),
+      you: {
+        id: p.id,
+        token: p.token,
+        name: p.name,
+        active: p.active,
+        role: p.role,
+        myNumber: p.myNumber
+      },
+      log: logMessage || null
+    });
+  });
+}
+
+function clearDisconnectTimer(player) {
+  if (player.disconnectTimer) {
+    clearTimeout(player.disconnectTimer);
+    player.disconnectTimer = null;
+  }
+}
+
+io.on('connection', (socket) => {
+  let currentRoomCode = null;
+  let playerId = null;
+
+  socket.on('create_room', ({ name, maxPlayers }) => {
+    const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const room = createRoom(code, null, maxPlayers);
+    playerId = crypto.randomUUID();
+    const token = crypto.randomUUID();
+
+    room.hostId = playerId;
+    room.players.push({
+      id: playerId,
+      token,
+      socketId: socket.id,
+      name: (name || 'Oyuncu 1').trim().slice(0, 20),
+      active: true,
+      connected: true,
+      disconnectTimer: null,
+      role: 'active',
+      myNumber: null
+    });
+
+    rooms.set(code, room);
+    currentRoomCode = code;
+    socket.join(code);
+    broadcastRoom(room, `${room.players[0].name} odayı kurdu (Kod: ${code}).`);
+  });
+
+  socket.on('join_room', ({ code, name }) => {
+    const cleanCode = (code || '').trim().toUpperCase();
+    const room = rooms.get(cleanCode);
+    if (!room) return socket.emit('error_msg', 'Oda bulunamadı.');
+    if (room.phase !== 'lobby') return socket.emit('error_msg', 'Oyun başladı, yeni oyuncu alınmıyor.');
+    if (room.players.length >= room.maxPlayers) return socket.emit('error_msg', 'Oda dolu (maks. 15 oyuncu).');
+
+    playerId = crypto.randomUUID();
+    const token = crypto.randomUUID();
+    const player = {
+      id: playerId,
+      token,
+      socketId: socket.id,
+      name: (name || `Oyuncu ${room.players.length + 1}`).trim().slice(0, 20),
+      active: true,
+      connected: true,
+      disconnectTimer: null,
+      role: 'active',
+      myNumber: null
+    };
+
+    room.players.push(player);
+    currentRoomCode = cleanCode;
+    socket.join(cleanCode);
+    broadcastRoom(room, `${player.name} odaya katıldı.`);
+  });
+
+  socket.on('rejoin_room', ({ code, token }) => {
+    const cleanCode = (code || '').trim().toUpperCase();
+    const room = rooms.get(cleanCode);
+    if (!room) return socket.emit('rejoin_failed', 'Oda artık mevcut değil.');
+
+    const player = room.players.find(p => p.token === token);
+    if (!player) return socket.emit('rejoin_failed', 'Oyuncu oturumu bulunamadı.');
+
+    clearDisconnectTimer(player);
+    player.socketId = socket.id;
+    player.connected = true;
+    playerId = player.id;
+    currentRoomCode = cleanCode;
+    socket.join(cleanCode);
+
+    broadcastRoom(room, `${player.name} yeniden bağlandı (numarası korundu).`);
+  });
+
+  socket.on('start_game', () => {
+    const room = rooms.get(currentRoomCode);
+    if (!room || room.hostId !== playerId) return;
+    if (room.players.length < 2) return socket.emit('error_msg', 'En az 2 oyuncu gerekli.');
+
+    room.phase = 'choose';
+    room.poolSize = 31;
+    room.turnIndex = 0;
+    room.calledNums = [];
+    room.foundNums = [];
+    room.clashNums = [];
+    room.tieBreakUsed = false;
+    room.players.forEach(p => {
+      p.active = true;
+      p.role = 'active';
+      p.myNumber = null;
+    });
+    broadcastRoom(room, 'Oyun başladı (1–31). Herkes kendi numarasını seçsin.');
+  });
+
+  socket.on('pick_my_number', ({ num }) => {
+    const room = rooms.get(currentRoomCode);
+    if (!room || room.phase !== 'choose') return;
+    const n = Number(num);
+    if (!Number.isInteger(n) || n < 1 || n > room.poolSize) return;
+
+    const me = room.players.find(p => p.id === playerId);
+    if (!me || !me.active) return;
+
+    // Seçilen numara oyun sonuçlanana kadar (veya yeni tie-break sıfırlayana kadar) kilitli
+    if (me.myNumber !== null) {
+      return socket.emit('error_msg', 'Seçtiğin numara kilitlendi; oyun sonuçlanana kadar değiştiremezsin.');
+    }
+
+    me.myNumber = n;
+    const act = activePlayers(room);
+    if (act.every(p => p.myNumber !== null)) {
+      room.phase = 'call';
+      room.turnIndex = 0;
+      broadcastRoom(room, 'Herkes numarasını seçti. Açık numara bulma aşaması başladı!');
+    } else {
+      broadcastRoom(room, `${me.name} kişisel numarasını belirledi.`);
+    }
+  });
+
+  socket.on('call_number', ({ num }) => {
+    const room = rooms.get(currentRoomCode);
+    if (!room || room.phase !== 'call') return;
+    const n = Number(num);
+    if (!Number.isInteger(n) || n < 1 || n > room.poolSize) return;
+
+    const act = activePlayers(room);
+    const caller = act[room.turnIndex % act.length];
+    if (!caller || caller.id !== playerId) {
+      return socket.emit('error_msg', 'Şu an işaretleme sırası sende değil.');
+    }
+    if (room.calledNums.includes(n) || room.foundNums.includes(n) || room.clashNums.includes(n)) {
+      return socket.emit('error_msg', 'Bu numara zaten işaretlendi.');
+    }
+
+    const owners = act.filter(p => p.myNumber === n);
+    let msg = '';
+
+    if (owners.length === 0) {
+      room.calledNums.push(n);
+      msg = `${caller.name}, #${n} işaretledi (kimseye ait değil).`;
+    } else if (owners.length === 1) {
+      room.foundNums.push(n);
+      owners[0].active = false;
+      owners[0].role = 'winner';
+      msg = `BULUNDU! ${caller.name}, #${n} işaretledi. İlk kazanan ${owners[0].name} seyirciye geçti.`;
+    } else {
+      room.clashNums.push(n);
+      owners.forEach(p => {
+        p.active = false;
+        p.role = 'spectator';
+      });
+      msg = `ÇAKIŞMA (#${n})! ${owners.map(p => p.name).join(', ')} oyundan çıktı.`;
+    }
+
+    const remaining = activePlayers(room);
+    if (remaining.length === 1) {
+      remaining[0].active = false;
+      remaining[0].role = 'winner';
+      room.phase = 'done';
+      msg += ` OYUN BİTTİ! Sona kalan: ${remaining[0].name}`;
+    } else if (remaining.length === 0) {
+      room.phase = 'done';
+      msg += ' Aktif oyuncu kalmadı.';
+    } else if (remaining.length > 1 && remaining.every(p => p.myNumber === remaining[0].myNumber)) {
+      room.poolSize = 10;
+      room.tieBreakUsed = true;
+      room.phase = 'choose';
+      room.turnIndex = 0;
+      room.calledNums = [];
+      room.foundNums = [];
+      room.clashNums = [];
+      remaining.forEach(p => { p.myNumber = null; });
+      msg += ` Sona kalan ${remaining.length} kişi aynı numarada! 1–10 ile ikinci oyun başladı.`;
+    } else {
+      room.turnIndex = (room.turnIndex + 1) % remaining.length;
+    }
+
+    broadcastRoom(room, msg);
+  });
+
+  socket.on('disconnect', () => {
+    const room = rooms.get(currentRoomCode);
+    if (!room) return;
+    const p = room.players.find(pl => pl.id === playerId);
+    if (!p) return;
+
+    p.connected = false;
+    clearDisconnectTimer(p);
+    broadcastRoom(room, `${p.name} bağlantıyı kaybetti (90 sn içinde dönerse numarası korunur).`);
+
+    p.disconnectTimer = setTimeout(() => {
+      if (p.connected) return;
+      p.active = false;
+      p.role = 'spectator';
+
+      const remaining = activePlayers(room);
+      if (room.phase === 'call' && remaining.length === 1) {
+        remaining[0].active = false;
+        remaining[0].role = 'winner';
+        room.phase = 'done';
+        broadcastRoom(room, `${p.name} geri dönmedi. Sona kalan ${remaining[0].name} kazandı!`);
+      } else {
+        if (remaining.length > 0) {
+          room.turnIndex = room.turnIndex % remaining.length;
+        }
+        broadcastRoom(room, `${p.name} süre dolduğu için seyirciye alındı.`);
+      }
+    }, RECONNECT_GRACE_MS);
+  });
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => console.log(`Sunucu çalışıyor: http://localhost:${PORT}`));
+
