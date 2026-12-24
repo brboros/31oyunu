@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>31 Numara Online</title>
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#0f172a" />
   <style>
     * { box-sizing: border-box; }
     body { font-family: system-ui, sans-serif; background:#0f172a; color:#e2e8f0; margin:0; padding:14px; }
@@ -15,6 +17,7 @@
     button { background:#2563eb; border-color:#3b82f6; font-weight:700; cursor:pointer; }
     button.green { background:#10b981; border-color:#34d399; color:#0f172a; }
     button.red { background:#dc2626; border-color:#ef4444; color:#fff; }
+    button.install { background:#334155; border-color:#64748b; color:#f8fafc; }
     .secret { background:#0b1324; border:1px solid #38bdf8; border-radius:10px; padding:10px; margin-top:10px; font-size:14px; }
     .grid { display:grid; grid-template-columns: repeat(5, 1fr); gap:8px; margin-top:10px; }
     .num { padding:16px 0; text-align:center; border-radius:12px; background:#334155; font-weight:800; font-size:17px; touch-action:manipulation; user-select:none; }
@@ -146,9 +149,12 @@
         <input id="createCodeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Oda No (6 rakam)" />
         <button id="createBtn" class="green">Oda Kur</button>
       </div>
-      <div class="row">
+      <div class="row" style="margin-bottom:8px;">
         <input id="codeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Oda No (6 rakam)" />
         <button id="joinBtn">Katıl</button>
+      </div>
+      <div class="row">
+        <button id="installBtn" type="button" class="install" style="display:none; flex:1;">📲 Chrome'a Yükle</button>
       </div>
     </div>
 
@@ -197,6 +203,7 @@
     let lastBoomAt = 0;
     let lastLoserAt = 0;
     let lastEmojiSentAt = 0;
+    let deferredInstallPrompt = null;
 
     function unlockAudio() {
       try {
@@ -512,6 +519,33 @@
         };
         board.appendChild(btn);
       }
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      const btn = $('installBtn');
+      if (btn) btn.style.display = 'inline-block';
+    });
+
+    $('installBtn')?.addEventListener('click', async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      $('installBtn').style.display = 'none';
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      const btn = $('installBtn');
+      if (btn) btn.style.display = 'none';
+    });
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      });
     }
   </script>
 </body>
