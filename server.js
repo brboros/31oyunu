@@ -11,6 +11,8 @@ app.use(express.static('public'));
 
 const rooms = new Map();
 const RECONNECT_GRACE_MS = 90 * 1000;
+const lastEmojiAt = new Map();
+const ALLOWED_EMOJIS = new Set(['❤️', '😄', '🔥', '😭', '👌']);
 
 function createRoom(code, hostId, maxPlayers = 15) {
   return {
@@ -332,6 +334,30 @@ io.on('connection', (socket) => {
     }
 
     broadcastRoom(room, msg, eliminationEvent, loserEvent);
+  });
+
+  socket.on('send_emoji', ({ emoji }) => {
+    if (!currentRoomCode || !playerId) return;
+    if (!ALLOWED_EMOJIS.has(emoji)) return;
+
+    const room = rooms.get(currentRoomCode);
+    if (!room) return;
+
+    const sender = room.players.find(p => p.id === playerId);
+    if (!sender || !sender.connected) return;
+
+    const now = Date.now();
+    const prev = lastEmojiAt.get(playerId) || 0;
+    if (now - prev < 1500) return;
+    lastEmojiAt.set(playerId, now);
+
+    io.to(currentRoomCode).emit('emoji_reaction', {
+      id: crypto.randomUUID(),
+      playerId: sender.id,
+      senderName: sender.name,
+      emoji,
+      at: now
+    });
   });
 
   socket.on('disconnect', () => {
