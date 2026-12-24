@@ -56,7 +56,7 @@ function publicRoomState(room) {
   };
 }
 
-function broadcastRoom(room, logMessage, eliminationEvent = null, winnerEvent = null) {
+function broadcastRoom(room, logMessage, eliminationEvent = null, loserEvent = null) {
   room.players.forEach(p => {
     if (!p.socketId || !p.connected) return;
     const sock = io.sockets.sockets.get(p.socketId);
@@ -73,7 +73,7 @@ function broadcastRoom(room, logMessage, eliminationEvent = null, winnerEvent = 
       },
       log: logMessage || null,
       eliminationEvent,
-      winnerEvent
+      loserEvent
     });
   });
 }
@@ -269,7 +269,7 @@ io.on('connection', (socket) => {
     const owners = act.filter(p => p.myNumber === n);
     let msg = '';
     let eliminationEvent = null;
-    let winnerEvent = null;
+    let loserEvent = null;
 
     if (owners.length === 0) {
       room.calledNums.push(n);
@@ -277,7 +277,7 @@ io.on('connection', (socket) => {
     } else if (owners.length === 1) {
       room.foundNums.push(n);
       owners[0].active = false;
-      owners[0].role = 'winner';
+      owners[0].role = 'safe';
       eliminationEvent = {
         type: 'found',
         number: n,
@@ -285,12 +285,12 @@ io.on('connection', (socket) => {
         names: [owners[0].name],
         at: Date.now()
       };
-      msg = `BULUNDU! ${caller.name}, #${n} işaretledi. İlk kazanan ${owners[0].name} seyirciye geçti.`;
+      msg = `BULUNDU! ${caller.name}, #${n} işaretledi. ${owners[0].name} kurtuldu ve seyirciye geçti.`;
     } else {
       room.clashNums.push(n);
       owners.forEach(p => {
         p.active = false;
-        p.role = 'spectator';
+        p.role = 'safe';
       });
       eliminationEvent = {
         type: 'clash',
@@ -299,21 +299,21 @@ io.on('connection', (socket) => {
         names: owners.map(p => p.name),
         at: Date.now()
       };
-      msg = `ÇAKIŞMA (#${n})! ${owners.map(p => p.name).join(', ')} oyundan çıktı.`;
+      msg = `ÇAKIŞMA (#${n})! ${owners.map(p => p.name).join(', ')} kurtulup oyundan çıktı.`;
     }
 
     const remaining = activePlayers(room);
     if (remaining.length === 1) {
       remaining[0].active = false;
-      remaining[0].role = 'winner';
+      remaining[0].role = 'loser';
       room.phase = 'done';
-      winnerEvent = {
-        winnerId: remaining[0].id,
-        winnerName: remaining[0].name,
+      loserEvent = {
+        loserId: remaining[0].id,
+        loserName: remaining[0].name,
         poolSize: room.poolSize,
         at: Date.now()
       };
-      msg += ` OYUN BİTTİ! Sona kalan: ${remaining[0].name}`;
+      msg += ` OYUN BİTTİ! Sonda kalan ${remaining[0].name} kaybetti!`;
     } else if (remaining.length === 0) {
       room.phase = 'done';
       msg += ' Aktif oyuncu kalmadı.';
@@ -331,7 +331,7 @@ io.on('connection', (socket) => {
       room.turnIndex = (room.turnIndex + 1) % remaining.length;
     }
 
-    broadcastRoom(room, msg, eliminationEvent, winnerEvent);
+    broadcastRoom(room, msg, eliminationEvent, loserEvent);
   });
 
   socket.on('disconnect', () => {
@@ -363,18 +363,18 @@ io.on('connection', (socket) => {
       }
 
       const remaining = activePlayers(room);
-      let winnerEvent = null;
+      let loserEvent = null;
       if (room.phase === 'call' && remaining.length === 1) {
         remaining[0].active = false;
-        remaining[0].role = 'winner';
+        remaining[0].role = 'loser';
         room.phase = 'done';
-        winnerEvent = {
-          winnerId: remaining[0].id,
-          winnerName: remaining[0].name,
+        loserEvent = {
+          loserId: remaining[0].id,
+          loserName: remaining[0].name,
           poolSize: room.poolSize,
           at: Date.now()
         };
-        broadcastRoom(room, `${p.name} geri dönmedi. Sona kalan ${remaining[0].name} kazandı!`, null, winnerEvent);
+        broadcastRoom(room, `${p.name} geri dönmedi. Sonda kalan ${remaining[0].name} kaybetti!`, null, loserEvent);
       } else {
         if (remaining.length > 0) {
           room.turnIndex = room.turnIndex % remaining.length;
