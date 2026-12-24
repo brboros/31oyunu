@@ -27,6 +27,7 @@
     .pill { font-size:12px; padding:5px 9px; border-radius:999px; background:#0f172a; border:1px solid #475569; }
     .pill.turn { border-color:#fbbf24; color:#fde68a; }
     .pill.offline { opacity:0.5; border-style:dashed; }
+    .pill.safe-winner { border-color:#4ade80 !important; background:#14532d; color:#bbf7d0; font-weight:700; }
     .log { max-height:160px; overflow:auto; font-size:12px; background:#0f172a; padding:10px; border-radius:10px; display:grid; gap:4px; }
 
     @keyframes boomFlash {
@@ -37,7 +38,7 @@
     }
 
     .pill.eliminated-glow {
-      border-color: #fbbf24 !important;
+      border-color: #4ade80 !important;
       animation: boomFlash 1.8s ease-out 2;
       font-weight: 800;
     }
@@ -47,37 +48,37 @@
       margin-top: 10px;
       padding: 10px 12px;
       border-radius: 12px;
-      background: linear-gradient(90deg, #991b1b, #b45309);
-      border: 1px solid #fbbf24;
-      color: #fff;
+      background: linear-gradient(90deg, #14532d, #15803d);
+      border: 1px solid #4ade80;
+      color: #ecfdf5;
       font-weight: 800;
       text-align: center;
       letter-spacing: 0.3px;
     }
 
-    @keyframes championPulse {
-      0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.9); }
-      50%  { transform: scale(1.04); box-shadow: 0 0 24px 6px rgba(250, 204, 21, 0.65); }
-      100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(250, 204, 21, 0); }
+    @keyframes loserPulse {
+      0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.92); }
+      50%  { transform: scale(1.04); box-shadow: 0 0 24px 6px rgba(220, 38, 38, 0.72); }
+      100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(234, 88, 12, 0); }
     }
 
-    .winner-banner {
+    .loser-banner {
       display: none;
       margin-top: 10px;
       padding: 12px 14px;
       border-radius: 12px;
-      background: linear-gradient(135deg, #854d0e, #ca8a04);
-      border: 2px solid #fde047;
-      color: #fffbeb;
+      background: linear-gradient(135deg, #dc2626, #ea580c);
+      border: 2px solid #fdba74;
+      color: #fff7ed;
       font-weight: 800;
       text-align: center;
-      animation: championPulse 1.4s ease-in-out 3;
+      animation: loserPulse 1.3s ease-in-out 3;
     }
 
-    .pill.champion {
-      border-color: #fde047 !important;
-      background: #713f12;
-      color: #fef08a;
+    .pill.loser {
+      border-color: #fdba74 !important;
+      background: linear-gradient(135deg, #991b1b, #c2410c);
+      color: #ffedd5;
       font-weight: 800;
     }
   </style>
@@ -111,7 +112,7 @@
       <div id="turnLabel" style="margin-top:6px; font-size:14px; color:#93c5fd;"></div>
       <div id="mySecret" class="secret">Kendi numaran: henüz seçilmedi</div>
       <div id="boomBanner" class="boom-banner"></div>
-      <div id="winnerBanner" class="winner-banner"></div>
+      <div id="loserBanner" class="loser-banner"></div>
       <div id="players" class="players"></div>
       <div id="board" class="grid"></div>
     </div>
@@ -133,7 +134,7 @@
     let highlightedIds = new Set();
     let highlightTimer = null;
     let lastBoomAt = 0;
-    let lastWinnerAt = 0;
+    let lastLoserAt = 0;
 
     function unlockAudio() {
       try {
@@ -193,25 +194,25 @@
       } catch (_) {}
     }
 
-    function playVictorySound() {
+    function playLoseSound() {
       try {
         unlockAudio();
         if (!audioCtx) return;
 
-        const notes = [523.25, 659.25, 783.99, 1046.5];
+        const notes = [392.0, 349.23, 311.13, 220.0];
         const now = audioCtx.currentTime;
 
         notes.forEach((freq, i) => {
           const osc = audioCtx.createOscillator();
           const gain = audioCtx.createGain();
-          osc.type = 'triangle';
+          osc.type = 'sawtooth';
 
-          const start = now + i * 0.11;
+          const start = now + i * 0.14;
           const dur = i === notes.length - 1 ? 0.55 : 0.18;
 
           osc.frequency.setValueAtTime(freq, start);
           gain.gain.setValueAtTime(0.001, start);
-          gain.gain.exponentialRampToValueAtTime(0.28, start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
           gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
 
           osc.connect(gain);
@@ -232,7 +233,7 @@
 
       const banner = $('boomBanner');
       const label = ev.type === 'clash' ? 'ÇAKIŞMA PATLAMASI!' : 'NUMARA ÇIKTI!';
-      banner.textContent = `💥 ${label} #${ev.number} — ${(ev.names || []).join(', ')} oyundan çıktı!`;
+      banner.textContent = `💥 ${label} #${ev.number} — ${(ev.names || []).join(', ')} kurtuldu!`;
       banner.style.display = 'block';
 
       if (highlightTimer) clearTimeout(highlightTimer);
@@ -243,13 +244,13 @@
       }, 4000);
     }
 
-    function triggerWinnerEffect(ev) {
-      if (!ev || !ev.at || ev.at === lastWinnerAt) return;
-      lastWinnerAt = ev.at;
+    function triggerLoserEffect(ev) {
+      if (!ev || !ev.at || ev.at === lastLoserAt) return;
+      lastLoserAt = ev.at;
 
-      playVictorySound();
-      const banner = $('winnerBanner');
-      banner.textContent = `🏆 ŞAMPİYON: ${ev.winnerName} — Sona kalan son oyuncu!`;
+      playLoseSound();
+      const banner = $('loserBanner');
+      banner.textContent = `💀 KAYBETTİ: ${ev.loserName} — Sonda kalan son kişi oldu!`;
       banner.style.display = 'block';
     }
 
@@ -291,7 +292,7 @@
       clearSession();
       state = null;
       $('boomBanner').style.display = 'none';
-      $('winnerBanner').style.display = 'none';
+      $('loserBanner').style.display = 'none';
       $('gameCard').style.display = 'none';
       $('lobbyCard').style.display = 'block';
       addLog(reason || 'Oda kapatıldı.');
@@ -319,11 +320,11 @@
       if (payload.eliminationEvent) {
         triggerEliminationEffect(payload.eliminationEvent);
       }
-      if (payload.winnerEvent) {
-        triggerWinnerEffect(payload.winnerEvent);
+      if (payload.loserEvent) {
+        triggerLoserEffect(payload.loserEvent);
       }
       if (payload.room?.phase !== 'done') {
-        $('winnerBanner').style.display = 'none';
+        $('loserBanner').style.display = 'none';
       }
       render();
     });
@@ -365,14 +366,16 @@
         const isTurn = p.id === room.currentTurnPlayerId && room.phase === 'call';
         const offClass = !p.connected ? 'offline' : '';
         const glowClass = highlightedIds.has(p.id) ? 'eliminated-glow' : '';
-        const isChampion = room.phase === 'done' && p.role === 'winner';
-        const champClass = isChampion ? 'champion' : '';
-        const champPrefix = isChampion ? '🏆 ' : '';
+        const isLoser = room.phase === 'done' && p.role === 'loser';
+        const isSafeWinner = !p.active && (p.role === 'safe' || p.role === 'winner');
+        const loserClass = isLoser ? 'loser' : '';
+        const winnerClass = isSafeWinner ? 'safe-winner' : '';
+        const prefix = isLoser ? '💀 ' : (isSafeWinner ? '✅ ' : '');
         const tag = !p.active
-          ? (p.role === 'winner' ? 'kazandı/seyirci' : 'seyirci')
+          ? (p.role === 'loser' ? 'kaybetti' : 'kurtuldu/seyirci')
           : (p.hasPicked ? 'seçti' : 'bekliyor');
         const connTag = !p.connected ? ' · kopuk' : '';
-        return `<span class="pill ${isTurn ? 'turn' : ''} ${offClass} ${glowClass} ${champClass}">${champPrefix}${p.name} (${tag}${connTag})</span>`;
+        return `<span class="pill ${isTurn ? 'turn' : ''} ${offClass} ${glowClass} ${loserClass} ${winnerClass}">${prefix}${p.name} (${tag}${connTag})</span>`;
       }).join('');
 
       const board = $('board');
