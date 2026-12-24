@@ -143,10 +143,11 @@
         <input id="maxInput" type="number" min="2" max="15" value="15" style="max-width:90px;" />
       </div>
       <div class="row" style="margin-bottom:8px;">
-        <button id="createBtn" class="green" style="flex:1;">Oda Kur</button>
+        <input id="createCodeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Oda No (6 rakam)" />
+        <button id="createBtn" class="green">Oda Kur</button>
       </div>
       <div class="row">
-        <input id="codeInput" placeholder="Oda Kodu" style="text-transform:uppercase;" />
+        <input id="codeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Oda No (6 rakam)" />
         <button id="joinBtn">Katıl</button>
       </div>
     </div>
@@ -382,8 +383,31 @@
       alert(reason || 'Oda kapatıldı.');
     });
 
-    $('createBtn').onclick = () => { unlockAudio(); socket.emit('create_room', { name: $('nameInput').value, maxPlayers: $('maxInput').value }); };
-    $('joinBtn').onclick = () => { unlockAudio(); socket.emit('join_room', { code: $('codeInput').value, name: $('nameInput').value }); };
+    $('createBtn').onclick = () => {
+      unlockAudio();
+      const customCode = $('createCodeInput').value.trim();
+      if (!/^\d{6}$/.test(customCode)) {
+        return alert('Oda numarası tam 6 haneli ve sadece rakamlardan oluşmalıdır.');
+      }
+      socket.emit('create_room', {
+        name: $('nameInput').value,
+        maxPlayers: $('maxInput').value,
+        customCode
+      });
+    };
+
+    $('joinBtn').onclick = () => {
+      unlockAudio();
+      const code = $('codeInput').value.trim();
+      if (!/^\d{6}$/.test(code)) {
+        return alert('Oda numarası 6 haneli rakam olmalıdır.');
+      }
+      socket.emit('join_room', {
+        code,
+        name: $('nameInput').value
+      });
+    };
+
     $('startBtn').onclick = () => { unlockAudio(); socket.emit('start_game'); };
     $('restartBtn').onclick = () => { unlockAudio(); socket.emit('restart_game'); };
     $('closeRoomBtn').onclick = () => {
