@@ -125,8 +125,15 @@ io.on('connection', (socket) => {
   let currentRoomCode = null;
   let playerId = null;
 
-  socket.on('create_room', ({ name, maxPlayers }) => {
-    const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+  socket.on('create_room', ({ name, maxPlayers, customCode }) => {
+    const code = String(customCode || '').trim();
+    if (!/^\d{6}$/.test(code)) {
+      return socket.emit('error_msg', 'Oda numarası tam 6 haneli ve sadece rakamlardan oluşmalıdır.');
+    }
+    if (rooms.has(code)) {
+      return socket.emit('error_msg', 'Bu oda numarası zaten kullanımda. Başka bir 6 haneli numara girin.');
+    }
+
     const room = createRoom(code, null, maxPlayers);
     playerId = crypto.randomUUID();
     const token = crypto.randomUUID();
@@ -147,11 +154,15 @@ io.on('connection', (socket) => {
     rooms.set(code, room);
     currentRoomCode = code;
     socket.join(code);
-    broadcastRoom(room, `${room.players[0].name} odayı kurdu (Kod: ${code}).`);
+    broadcastRoom(room, `${room.players[0].name} odayı kurdu (Oda No: ${code}).`);
   });
 
   socket.on('join_room', ({ code, name }) => {
-    const cleanCode = (code || '').trim().toUpperCase();
+    const cleanCode = String(code || '').trim();
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return socket.emit('error_msg', 'Oda numarası 6 haneli rakam olmalıdır.');
+    }
+
     const room = rooms.get(cleanCode);
     if (!room) return socket.emit('error_msg', 'Oda bulunamadı.');
     if (room.phase !== 'lobby') return socket.emit('error_msg', 'Oyun başladı, yeni oyuncu alınmıyor.');
@@ -178,7 +189,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('rejoin_room', ({ code, token }) => {
-    const cleanCode = (code || '').trim().toUpperCase();
+    const cleanCode = String(code || '').trim();
     const room = rooms.get(cleanCode);
     if (!room) return socket.emit('rejoin_failed', 'Oda artık mevcut değil.');
 
