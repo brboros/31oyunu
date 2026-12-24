@@ -14,6 +14,7 @@
     input { flex:1; min-width:130px; }
     button { background:#2563eb; border-color:#3b82f6; font-weight:700; cursor:pointer; }
     button.green { background:#10b981; border-color:#34d399; color:#0f172a; }
+    button.red { background:#dc2626; border-color:#ef4444; color:#fff; }
     .secret { background:#0b1324; border:1px solid #38bdf8; border-radius:10px; padding:10px; margin-top:10px; font-size:14px; }
     .grid { display:grid; grid-template-columns: repeat(5, 1fr); gap:8px; margin-top:10px; }
     .num { padding:16px 0; text-align:center; border-radius:12px; background:#334155; font-weight:800; font-size:17px; touch-action:manipulation; user-select:none; }
@@ -27,6 +28,58 @@
     .pill.turn { border-color:#fbbf24; color:#fde68a; }
     .pill.offline { opacity:0.5; border-style:dashed; }
     .log { max-height:160px; overflow:auto; font-size:12px; background:#0f172a; padding:10px; border-radius:10px; display:grid; gap:4px; }
+
+    @keyframes boomFlash {
+      0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.95); background: #ef4444; color: #fff; }
+      35%  { transform: scale(1.16); box-shadow: 0 0 24px 8px rgba(251, 191, 36, 0.95); background: #f59e0b; color: #0f172a; }
+      70%  { transform: scale(1.06); box-shadow: 0 0 18px 4px rgba(239, 68, 68, 0.8); background: #dc2626; color: #fff; }
+      100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+
+    .pill.eliminated-glow {
+      border-color: #fbbf24 !important;
+      animation: boomFlash 1.8s ease-out 2;
+      font-weight: 800;
+    }
+
+    .boom-banner {
+      display: none;
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: linear-gradient(90deg, #991b1b, #b45309);
+      border: 1px solid #fbbf24;
+      color: #fff;
+      font-weight: 800;
+      text-align: center;
+      letter-spacing: 0.3px;
+    }
+
+    @keyframes championPulse {
+      0%   { transform: scale(1); box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.9); }
+      50%  { transform: scale(1.04); box-shadow: 0 0 24px 6px rgba(250, 204, 21, 0.65); }
+      100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(250, 204, 21, 0); }
+    }
+
+    .winner-banner {
+      display: none;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #854d0e, #ca8a04);
+      border: 2px solid #fde047;
+      color: #fffbeb;
+      font-weight: 800;
+      text-align: center;
+      animation: championPulse 1.4s ease-in-out 3;
+    }
+
+    .pill.champion {
+      border-color: #fde047 !important;
+      background: #713f12;
+      color: #fef08a;
+      font-weight: 800;
+    }
   </style>
 </head>
 <body>
@@ -49,10 +102,16 @@
     <div id="gameCard" class="card" style="display:none;">
       <div class="row" style="justify-content:space-between; align-items:center;">
         <div><strong>Oda:</strong> <span id="roomCode"></span> · <span id="phaseLabel"></span></div>
-        <button id="startBtn" class="green" style="display:none; padding:8px 12px;">Oyunu Başlat</button>
+        <div class="row">
+          <button id="startBtn" class="green" style="display:none; padding:8px 12px;">Oyunu Başlat</button>
+          <button id="restartBtn" class="green" style="display:none; padding:8px 12px;">Yeni Oyun</button>
+          <button id="closeRoomBtn" class="red" style="display:none; padding:8px 12px;">Odayı Kapat</button>
+        </div>
       </div>
       <div id="turnLabel" style="margin-top:6px; font-size:14px; color:#93c5fd;"></div>
       <div id="mySecret" class="secret">Kendi numaran: henüz seçilmedi</div>
+      <div id="boomBanner" class="boom-banner"></div>
+      <div id="winnerBanner" class="winner-banner"></div>
       <div id="players" class="players"></div>
       <div id="board" class="grid"></div>
     </div>
@@ -70,6 +129,130 @@
     const $ = id => document.getElementById(id);
     const STORAGE_KEY = 'otuzbir_session_v1';
 
+    let audioCtx = null;
+    let highlightedIds = new Set();
+    let highlightTimer = null;
+    let lastBoomAt = 0;
+    let lastWinnerAt = 0;
+
+    function unlockAudio() {
+      try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) return;
+        if (!audioCtx) audioCtx = new AudioContext();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+      } catch (_) {}
+    }
+
+    function playExplosionSound() {
+      try {
+        unlockAudio();
+        if (!audioCtx) return;
+
+        const now = audioCtx.currentTime;
+        const duration = 0.65;
+
+        const bufferSize = Math.floor(audioCtx.sampleRate * duration);
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.8);
+        }
+
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(900, now);
+        filter.frequency.exponentialRampToValueAtTime(90, now + duration);
+
+        const noiseGain = audioCtx.createGain();
+        noiseGain.gain.setValueAtTime(0.85, now);
+        noiseGain.gain.exponentialRampToValueAtTime(0.01, now + duration);
+
+        noise.connect(filter);
+        filter.connect(noiseGain);
+        noiseGain.connect(audioCtx.destination);
+
+        const osc = audioCtx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(140, now);
+        osc.frequency.exponentialRampToValueAtTime(32, now + 0.35);
+
+        const oscGain = audioCtx.createGain();
+        oscGain.gain.setValueAtTime(0.9, now);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+
+        osc.connect(oscGain);
+        oscGain.connect(audioCtx.destination);
+
+        noise.start(now);
+        osc.start(now);
+        osc.stop(now + 0.42);
+      } catch (_) {}
+    }
+
+    function playVictorySound() {
+      try {
+        unlockAudio();
+        if (!audioCtx) return;
+
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        const now = audioCtx.currentTime;
+
+        notes.forEach((freq, i) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'triangle';
+
+          const start = now + i * 0.11;
+          const dur = i === notes.length - 1 ? 0.55 : 0.18;
+
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.001, start);
+          gain.gain.exponentialRampToValueAtTime(0.28, start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+
+          osc.start(start);
+          osc.stop(start + dur + 0.02);
+        });
+      } catch (_) {}
+    }
+
+    function triggerEliminationEffect(ev) {
+      if (!ev || !ev.at || ev.at === lastBoomAt) return;
+      lastBoomAt = ev.at;
+
+      playExplosionSound();
+      highlightedIds = new Set(ev.playerIds || []);
+
+      const banner = $('boomBanner');
+      const label = ev.type === 'clash' ? 'ÇAKIŞMA PATLAMASI!' : 'NUMARA ÇIKTI!';
+      banner.textContent = `💥 ${label} #${ev.number} — ${(ev.names || []).join(', ')} oyundan çıktı!`;
+      banner.style.display = 'block';
+
+      if (highlightTimer) clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => {
+        highlightedIds.clear();
+        banner.style.display = 'none';
+        render();
+      }, 4000);
+    }
+
+    function triggerWinnerEffect(ev) {
+      if (!ev || !ev.at || ev.at === lastWinnerAt) return;
+      lastWinnerAt = ev.at;
+
+      playVictorySound();
+      const banner = $('winnerBanner');
+      banner.textContent = `🏆 ŞAMPİYON: ${ev.winnerName} — Sona kalan son oyuncu!`;
+      banner.style.display = 'block';
+    }
+
     function saveSession(code, token) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ code, token }));
     }
@@ -80,6 +263,10 @@
       } catch {
         return null;
       }
+    }
+
+    function clearSession() {
+      localStorage.removeItem(STORAGE_KEY);
     }
 
     function addLog(msg) {
@@ -97,12 +284,30 @@
     });
 
     socket.on('rejoin_failed', () => {
-      localStorage.removeItem(STORAGE_KEY);
+      clearSession();
     });
 
-    $('createBtn').onclick = () => socket.emit('create_room', { name: $('nameInput').value, maxPlayers: $('maxInput').value });
-    $('joinBtn').onclick = () => socket.emit('join_room', { code: $('codeInput').value, name: $('nameInput').value });
-    $('startBtn').onclick = () => socket.emit('start_game');
+    socket.on('room_closed', ({ reason }) => {
+      clearSession();
+      state = null;
+      $('boomBanner').style.display = 'none';
+      $('winnerBanner').style.display = 'none';
+      $('gameCard').style.display = 'none';
+      $('lobbyCard').style.display = 'block';
+      addLog(reason || 'Oda kapatıldı.');
+      alert(reason || 'Oda kapatıldı.');
+    });
+
+    $('createBtn').onclick = () => { unlockAudio(); socket.emit('create_room', { name: $('nameInput').value, maxPlayers: $('maxInput').value }); };
+    $('joinBtn').onclick = () => { unlockAudio(); socket.emit('join_room', { code: $('codeInput').value, name: $('nameInput').value }); };
+    $('startBtn').onclick = () => { unlockAudio(); socket.emit('start_game'); };
+    $('restartBtn').onclick = () => { unlockAudio(); socket.emit('restart_game'); };
+    $('closeRoomBtn').onclick = () => {
+      unlockAudio();
+      if (confirm('Odayı kalıcı olarak kapatmak istediğine emin misin?')) {
+        socket.emit('close_room');
+      }
+    };
 
     socket.on('error_msg', m => alert(m));
     socket.on('room_state', (payload) => {
@@ -111,17 +316,29 @@
         saveSession(payload.room.code, payload.you.token);
       }
       addLog(payload.log);
+      if (payload.eliminationEvent) {
+        triggerEliminationEffect(payload.eliminationEvent);
+      }
+      if (payload.winnerEvent) {
+        triggerWinnerEffect(payload.winnerEvent);
+      }
+      if (payload.room?.phase !== 'done') {
+        $('winnerBanner').style.display = 'none';
+      }
       render();
     });
 
     function render() {
       if (!state) return;
       const { room, you } = state;
+      const isHost = room.hostId === you.id;
       $('lobbyCard').style.display = 'none';
       $('gameCard').style.display = 'block';
       $('roomCode').textContent = room.code;
       $('phaseLabel').textContent = `Havuz 1–${room.poolSize} · ${room.phase}`;
-      $('startBtn').style.display = (room.hostId === you.id && room.phase !== 'call') ? 'inline-block' : 'none';
+      $('startBtn').style.display = (isHost && room.phase === 'lobby') ? 'inline-block' : 'none';
+      $('restartBtn').style.display = (isHost && room.phase === 'done') ? 'inline-block' : 'none';
+      $('closeRoomBtn').style.display = isHost ? 'inline-block' : 'none';
 
       const turnPlayer = room.players.find(p => p.id === room.currentTurnPlayerId);
       if (room.phase === 'choose') {
@@ -133,7 +350,9 @@
           ? (turnPlayer.id === you.id ? 'SIRA SENDE! Ortak tahtadan bir numara işaretle.' : `İşaretleme sırası: ${turnPlayer.name}`)
           : '';
       } else if (room.phase === 'done') {
-        $('turnLabel').textContent = 'Oyun bitti! Oda kurucusu yeni oyun başlatabilir.';
+        $('turnLabel').textContent = isHost
+          ? 'Oyun bitti! Yeni Oyun ile rövanş başlatabilir veya Odayı Kapatabilirsin.'
+          : 'Oyun bitti! Oda kurucusunun kararını bekle.';
       } else {
         $('turnLabel').textContent = `${room.players.length}/${room.maxPlayers} oyuncu lobide.`;
       }
@@ -145,11 +364,15 @@
       $('players').innerHTML = room.players.map(p => {
         const isTurn = p.id === room.currentTurnPlayerId && room.phase === 'call';
         const offClass = !p.connected ? 'offline' : '';
+        const glowClass = highlightedIds.has(p.id) ? 'eliminated-glow' : '';
+        const isChampion = room.phase === 'done' && p.role === 'winner';
+        const champClass = isChampion ? 'champion' : '';
+        const champPrefix = isChampion ? '🏆 ' : '';
         const tag = !p.active
           ? (p.role === 'winner' ? 'kazandı/seyirci' : 'seyirci')
           : (p.hasPicked ? 'seçti' : 'bekliyor');
         const connTag = !p.connected ? ' · kopuk' : '';
-        return `<span class="pill ${isTurn ? 'turn' : ''} ${offClass}">${p.name} (${tag}${connTag})</span>`;
+        return `<span class="pill ${isTurn ? 'turn' : ''} ${offClass} ${glowClass} ${champClass}">${champPrefix}${p.name} (${tag}${connTag})</span>`;
       }).join('');
 
       const board = $('board');
@@ -167,6 +390,7 @@
         else if (room.calledNums.includes(n)) btn.classList.add('called');
 
         btn.onclick = () => {
+          unlockAudio();
           if (room.phase === 'choose' && you.active) {
             if (you.myNumber !== null) {
               return alert('Numaran kilitlendi; oyun sonuçlanana kadar değiştiremezsin.');
@@ -182,4 +406,3 @@
   </script>
 </body>
 </html>
-
