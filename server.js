@@ -111,6 +111,8 @@ function closeRoom(roomCode, reason = 'Oda kurucusu tarafından kapatıldı.') {
   const room = rooms.get(roomCode);
   if (!room) return;
 
+  io.to(roomCode).emit('stop_game_over_music');
+
   room.players.forEach(p => {
     clearDisconnectTimer(p);
     lastEmojiAt.delete(p.id);
@@ -223,6 +225,7 @@ io.on('connection', (socket) => {
     if (room.players.length < 2) return socket.emit('error_msg', 'En az 2 oyuncu gerekli.');
 
     resetGameState(room);
+    io.to(room.code).emit('stop_game_over_music');
     broadcastRoom(room, 'Oyun başladı (1–31). Herkes kendi numarasını seçsin.');
   });
 
@@ -237,6 +240,7 @@ io.on('connection', (socket) => {
     }
 
     resetGameState(room);
+    io.to(room.code).emit('stop_game_over_music');
     broadcastRoom(room, 'Yeni oyun başlatıldı (1–31)! Önceki numaralar sıfırlandı, skorlar korundu.');
   });
 
@@ -272,6 +276,7 @@ io.on('connection', (socket) => {
     if (target.socketId) {
       const targetSock = io.sockets.sockets.get(target.socketId);
       if (targetSock) {
+        targetSock.emit('stop_game_over_music');
         targetSock.emit('kicked_from_room', {
           code: room.code,
           reason: 'Oda kurucusu seni odadan çıkardı.'
