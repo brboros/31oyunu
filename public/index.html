@@ -254,7 +254,7 @@
 <body>
   <div class="app">
     <div id="lobbyCard" class="card">
-      <h2 style="margin:0 0 10px;">31 Numara — Online Oda</h2>
+      <h2 style="margin:0 0 10px;">31 Numara — By. Brboros</h2>
       <div class="row" style="margin-bottom:8px;">
         <input id="nameInput" placeholder="Adın" />
         <input id="maxInput" type="number" min="2" max="15" value="15" style="max-width:90px;" />
@@ -336,6 +336,7 @@
     let vibrationEnabled = localStorage.getItem(VIBRATE_KEY) !== 'false';
 
     let audioCtx = null;
+    let gameOverAudioEl = null;
     let highlightedIds = new Set();
     let highlightTimer = null;
     let lastBoomAt = 0;
@@ -432,7 +433,7 @@
       } catch (_) {}
     }
 
-    function playGameOverMusic() {
+    function playSynthGameOverMusic() {
       if (!soundEnabled) return;
       try {
         unlockAudio();
@@ -469,6 +470,29 @@
           osc.stop(start + note.dur + 0.04);
         });
       } catch (_) {}
+    }
+
+    function stopGameOverMusic() {
+      if (gameOverAudioEl) {
+        try {
+          gameOverAudioEl.pause();
+          gameOverAudioEl.currentTime = 0;
+        } catch (_) {}
+      }
+    }
+
+    function playGameOverMusic() {
+      if (!soundEnabled) return;
+      try {
+        stopGameOverMusic();
+        gameOverAudioEl = new Audio('/game-over.mp3');
+        gameOverAudioEl.volume = 0.85;
+        gameOverAudioEl.play().catch(() => {
+          playSynthGameOverMusic();
+        });
+      } catch (_) {
+        playSynthGameOverMusic();
+      }
     }
 
     function triggerEliminationEffect(ev) {
@@ -520,6 +544,7 @@
     }
 
     function resetToLobby(message) {
+      stopGameOverMusic();
       clearSession();
       state = null;
       highlightedIds.clear();
@@ -553,7 +578,11 @@
       soundEnabled = !soundEnabled;
       localStorage.setItem(SOUND_KEY, String(soundEnabled));
       updateSoundButton();
-      if (soundEnabled) unlockAudio();
+      if (!soundEnabled) {
+        stopGameOverMusic();
+      } else {
+        unlockAudio();
+      }
     });
 
     $('vibrateBtn')?.addEventListener('click', () => {
@@ -584,6 +613,10 @@
 
       addLog(`${emoji} ${senderName} tepki gönderdi.`);
       setTimeout(() => el.remove(), 2250);
+    });
+
+    socket.on('stop_game_over_music', () => {
+      stopGameOverMusic();
     });
 
     socket.on('connect', () => {
@@ -630,11 +663,22 @@
       });
     };
 
-    $('startBtn').onclick = () => { unlockAudio(); socket.emit('start_game'); };
-    $('restartBtn').onclick = () => { unlockAudio(); socket.emit('restart_game'); };
+    $('startBtn').onclick = () => {
+      unlockAudio();
+      stopGameOverMusic();
+      socket.emit('start_game');
+    };
+
+    $('restartBtn').onclick = () => {
+      unlockAudio();
+      stopGameOverMusic();
+      socket.emit('restart_game');
+    };
+
     $('closeRoomBtn').onclick = () => {
       unlockAudio();
       if (confirm('Odayı kalıcı olarak kapatmak istediğine emin misin?')) {
+        stopGameOverMusic();
         socket.emit('close_room');
       }
     };
@@ -653,6 +697,7 @@
         triggerLoserEffect(payload.loserEvent);
       }
       if (payload.room?.phase !== 'done') {
+        stopGameOverMusic();
         $('loserBanner').style.display = 'none';
       }
       render();
