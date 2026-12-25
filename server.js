@@ -12,7 +12,7 @@ app.use(express.static('public'));
 const rooms = new Map();
 const RECONNECT_GRACE_MS = 90 * 1000;
 const lastEmojiAt = new Map();
-const ALLOWED_EMOJIS = new Set(['❤️', '😄', '🔥', '😭', '👌']);
+const ALLOWED_EMOJIS = new Set(['❤️', '😄', '🔥', '😭', '👌', '💰']);
 
 function createRoom(code, hostId, maxPlayers = 15) {
   return {
@@ -113,6 +113,7 @@ function closeRoom(roomCode, reason = 'Oda kurucusu tarafından kapatıldı.') {
 
   room.players.forEach(p => {
     clearDisconnectTimer(p);
+    lastEmojiAt.delete(p.id);
     if (p.socketId) {
       const sock = io.sockets.sockets.get(p.socketId);
       if (sock) {
@@ -248,6 +249,72 @@ io.on('connection', (socket) => {
     currentRoomCode = null;
     playerId = null;
     closeRoom(codeToClose, 'Oda kurucusu odayı kapattı.');
+  });
+
+  socket.on('kick_player', ({ targetPlayerId }) => {
+    const room = rooms.get(currentRoomCode);
+    if (!room || room.hostId !== playerId) {
+      return socket.emit('error_msg', 'Oyuncu atma yetkisi yalnızca oda kurucusundadır.');
+    }
+    if (!targetPlayerId || targetPlayerId === playerId) {
+      return socket.emit('error_msg', 'Kendini odadan atamazsın.');
+    }
+
+    const idx = room.players.findIndex(p => p.id === targetPlayerId);
+    if (idx === -1) {
+      return socket.emit('error_msg', 'Oyuncu odada bulunamadı.');
+    }
+
+    const target = room.players[idx];
+    clearDisconnectTimer(target);
+    lastEmojiAt.delete(target.id);
+
+    if (target.socketId) {
+      const targetSock = io.sockets.sockets.get(target.socketId);
+      if (targetSock) {
+        targetSock.emit('kicked_from_room', {
+          code: room.code,
+          reason: 'Oda kurucusu seni odadan çıkardı.'
+        });
+        targetSock.leave(room.code);
+      }
+    }
+
+    room.players.splice(idx, 1);
+
+    const remaining = activePlayers(room);
+    let loserEvent = null;
+
+    if (room.phase === 'call' && remaining.length === 1) {
+      remaining[0].active = false;
+      remaining[0].role = 'loser';
+      remaining[0].lossCount = (remaining[0].lossCount || 0) + 1;
+      room.phase = 'done';
+      loserEvent = {
+        loserId: remaining[0].id,
+        loserName: remaining[0].name,
+        poolSize: room.poolSize,
+        at: Date.now()
+      };
+      broadcastRoom(
+        room,
+        `${target.name} odadan atıldı. Sonda kalan ${remaining[0].name} kaybetti!`,
+        null,
+        loserEvent
+      );
+      return;
+    }
+
+    if (room.phase === 'choose' && remaining.length >= 2 && remaining.every(p => p.myNumber !== null)) {
+      room.phase = 'call';
+      room.turnIndex = 0;
+    } else if (remaining.length > 0) {
+      room.turnIndex = room.turnIndex % remaining.length;
+    } else {
+      room.turnIndex = 0;
+    }
+
+    broadcastRoom(room, `${target.name} oda kurucusu tarafından odadan atıldı.`);
   });
 
   socket.on('pick_my_number', ({ num }) => {
