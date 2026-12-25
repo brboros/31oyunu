@@ -89,6 +89,7 @@
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
+      align-items: center;
       margin-top: 10px;
     }
 
@@ -105,6 +106,62 @@
 
     .emoji-btn:active {
       transform: scale(0.92);
+    }
+
+    .toggle-btn {
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .scoreboard-wrap {
+      margin-top: 12px;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+
+    .scoreboard-title {
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      color: #cbd5e1;
+    }
+
+    table.scoreboard {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    table.scoreboard th,
+    table.scoreboard td {
+      padding: 7px 8px;
+      text-align: left;
+      border-bottom: 1px solid #1e293b;
+    }
+
+    table.scoreboard th {
+      color: #94a3b8;
+      font-weight: 700;
+    }
+
+    table.scoreboard tr:last-child td {
+      border-bottom: none;
+    }
+
+    .score-safe {
+      color: #4ade80;
+      font-weight: 800;
+    }
+
+    .score-loss {
+      color: #fdba74;
+      font-weight: 800;
     }
 
     .emoji-stage {
@@ -140,17 +197,17 @@
 <body>
   <div class="app">
     <div id="lobbyCard" class="card">
-      <h2 style="margin:0 0 10px;">31 Numara — By Brboros</h2>
+      <h2 style="margin:0 0 10px;">31 Numara — bu Brboros</h2>
       <div class="row" style="margin-bottom:8px;">
         <input id="nameInput" placeholder="Adın" />
         <input id="maxInput" type="number" min="2" max="15" value="15" style="max-width:90px;" />
       </div>
       <div class="row" style="margin-bottom:8px;">
-        <input id="createCodeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Oda Kurulum No(6 rakam)" />
+        <input id="createCodeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Oda No (6 rakam)" />
         <button id="createBtn" class="green">Oda Kur</button>
       </div>
       <div class="row" style="margin-bottom:8px;">
-        <input id="codeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Oda Katılım No (6 rakam)" />
+        <input id="codeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Oda No (6 rakam)" />
         <button id="joinBtn">Katıl</button>
       </div>
       <div class="row">
@@ -178,8 +235,24 @@
         <button type="button" class="emoji-btn" data-emoji="🔥" aria-label="Ateş">🔥</button>
         <button type="button" class="emoji-btn" data-emoji="😭" aria-label="Ağlama">😭</button>
         <button type="button" class="emoji-btn" data-emoji="👌" aria-label="Okey">👌</button>
+        <button id="soundBtn" type="button" class="toggle-btn">🔊 Ses: Açık</button>
+        <button id="vibrateBtn" type="button" class="toggle-btn">📳 Titreşim: Açık</button>
       </div>
       <div id="board" class="grid"></div>
+      <div class="scoreboard-wrap">
+        <div class="scoreboard-title">📊 Oda Skor Tablosu (Turlar Boyunca)</div>
+        <table class="scoreboard">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Oyuncu</th>
+              <th>Kurtulma</th>
+              <th>Kaybetme</th>
+            </tr>
+          </thead>
+          <tbody id="scoreboardBody"></tbody>
+        </table>
+      </div>
     </div>
 
     <div class="card">
@@ -196,6 +269,11 @@
     let state = null;
     const $ = id => document.getElementById(id);
     const STORAGE_KEY = 'otuzbir_session_v1';
+    const SOUND_KEY = 'otuzbir_sound_v1';
+    const VIBRATE_KEY = 'otuzbir_vibrate_v1';
+
+    let soundEnabled = localStorage.getItem(SOUND_KEY) !== 'false';
+    let vibrationEnabled = localStorage.getItem(VIBRATE_KEY) !== 'false';
 
     let audioCtx = null;
     let highlightedIds = new Set();
@@ -205,7 +283,24 @@
     let lastEmojiSentAt = 0;
     let deferredInstallPrompt = null;
 
+    function updateSoundButton() {
+      const btn = $('soundBtn');
+      if (!btn) return;
+      btn.textContent = soundEnabled ? '🔊 Ses: Açık' : '🔇 Ses: Kapalı';
+      btn.style.background = soundEnabled ? '#1e3a8a' : '#334155';
+      btn.style.borderColor = soundEnabled ? '#60a5fa' : '#64748b';
+    }
+
+    function updateVibrateButton() {
+      const btn = $('vibrateBtn');
+      if (!btn) return;
+      btn.textContent = vibrationEnabled ? '📳 Titreşim: Açık' : '📴 Titreşim: Kapalı';
+      btn.style.background = vibrationEnabled ? '#1e3a8a' : '#334155';
+      btn.style.borderColor = vibrationEnabled ? '#60a5fa' : '#64748b';
+    }
+
     function unlockAudio() {
+      if (!soundEnabled) return;
       try {
         const AudioContext = window.AudioContext || window.webkitAudioContext;
         if (!AudioContext) return;
@@ -214,7 +309,17 @@
       } catch (_) {}
     }
 
+    function triggerVibration(pattern) {
+      if (!vibrationEnabled) return;
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(pattern);
+        }
+      } catch (_) {}
+    }
+
     function playExplosionSound() {
+      if (!soundEnabled) return;
       try {
         unlockAudio();
         if (!audioCtx) return;
@@ -264,6 +369,7 @@
     }
 
     function playLoseSound() {
+      if (!soundEnabled) return;
       try {
         unlockAudio();
         if (!audioCtx) return;
@@ -298,6 +404,7 @@
       lastBoomAt = ev.at;
 
       playExplosionSound();
+      triggerVibration(ev.type === 'clash' ? [180, 70, 240] : [160, 60, 160]);
       highlightedIds = new Set(ev.playerIds || []);
 
       const banner = $('boomBanner');
@@ -318,6 +425,7 @@
       lastLoserAt = ev.at;
 
       playLoseSound();
+      triggerVibration([320, 100, 320, 100, 450]);
       const banner = $('loserBanner');
       banner.textContent = `💀 KAYBETTİ: ${ev.loserName} — Sona kalan kişi oldu!`;
       banner.style.display = 'block';
@@ -345,6 +453,21 @@
       d.textContent = msg;
       $('log').prepend(d);
     }
+
+    $('soundBtn')?.addEventListener('click', () => {
+      soundEnabled = !soundEnabled;
+      localStorage.setItem(SOUND_KEY, String(soundEnabled));
+      updateSoundButton();
+      if (soundEnabled) unlockAudio();
+    });
+
+    $('vibrateBtn')?.addEventListener('click', () => {
+      unlockAudio();
+      vibrationEnabled = !vibrationEnabled;
+      localStorage.setItem(VIBRATE_KEY, String(vibrationEnabled));
+      updateVibrateButton();
+      if (vibrationEnabled) triggerVibration(80);
+    });
 
     document.querySelectorAll('.emoji-btn').forEach(btn => {
       btn.onclick = () => {
@@ -444,6 +567,8 @@
     });
 
     function render() {
+      updateSoundButton();
+      updateVibrateButton();
       if (!state) return;
       const { room, you } = state;
       const isHost = room.hostId === you.id;
@@ -492,6 +617,26 @@
         return `<span class="pill ${isTurn ? 'turn' : ''} ${offClass} ${glowClass} ${loserClass} ${winnerClass}">${prefix}${p.name} (${tag}${connTag})</span>`;
       }).join('');
 
+      const sortedScores = [...room.players].sort((a, b) => {
+        const lossDiff = (a.lossCount || 0) - (b.lossCount || 0);
+        if (lossDiff !== 0) return lossDiff;
+        const safeDiff = (b.safeCount || 0) - (a.safeCount || 0);
+        if (safeDiff !== 0) return safeDiff;
+        return a.name.localeCompare(b.name, 'tr');
+      });
+
+      $('scoreboardBody').innerHTML = sortedScores.map((p, idx) => {
+        const isMe = p.id === you.id ? ' (sen)' : '';
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td>${p.name}${isMe}</td>
+            <td class="score-safe">✅ ${p.safeCount || 0}</td>
+            <td class="score-loss">💀 ${p.lossCount || 0}</td>
+          </tr>
+        `;
+      }).join('');
+
       const board = $('board');
       board.innerHTML = '';
       for (let n = 1; n <= room.poolSize; n++) {
@@ -520,6 +665,9 @@
         board.appendChild(btn);
       }
     }
+
+    updateSoundButton();
+    updateVibrateButton();
 
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
