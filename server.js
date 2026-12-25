@@ -26,7 +26,7 @@ function createRoom(code, hostId, maxPlayers = 15) {
     foundNums: [],
     clashNums: [],
     tieBreakUsed: false,
-    players: [] // { id, token, socketId, name, active, connected, disconnectTimer, role, myNumber }
+    players: [] // { id, token, socketId, name, active, connected, disconnectTimer, role, myNumber, safeCount, lossCount }
   };
 }
 
@@ -53,7 +53,9 @@ function publicRoomState(room) {
       active: p.active,
       connected: p.connected,
       role: p.role,
-      hasPicked: p.myNumber !== null
+      hasPicked: p.myNumber !== null,
+      safeCount: p.safeCount || 0,
+      lossCount: p.lossCount || 0
     }))
   };
 }
@@ -100,6 +102,8 @@ function resetGameState(room) {
     p.active = true;
     p.role = 'active';
     p.myNumber = null;
+    if (typeof p.safeCount !== 'number') p.safeCount = 0;
+    if (typeof p.lossCount !== 'number') p.lossCount = 0;
   });
 }
 
@@ -148,7 +152,9 @@ io.on('connection', (socket) => {
       connected: true,
       disconnectTimer: null,
       role: 'active',
-      myNumber: null
+      myNumber: null,
+      safeCount: 0,
+      lossCount: 0
     });
 
     rooms.set(code, room);
@@ -179,7 +185,9 @@ io.on('connection', (socket) => {
       connected: true,
       disconnectTimer: null,
       role: 'active',
-      myNumber: null
+      myNumber: null,
+      safeCount: 0,
+      lossCount: 0
     };
 
     room.players.push(player);
@@ -199,6 +207,8 @@ io.on('connection', (socket) => {
     clearDisconnectTimer(player);
     player.socketId = socket.id;
     player.connected = true;
+    if (typeof player.safeCount !== 'number') player.safeCount = 0;
+    if (typeof player.lossCount !== 'number') player.lossCount = 0;
     playerId = player.id;
     currentRoomCode = cleanCode;
     socket.join(cleanCode);
@@ -226,7 +236,7 @@ io.on('connection', (socket) => {
     }
 
     resetGameState(room);
-    broadcastRoom(room, 'Yeni oyun başlatıldı (1–31)! Önceki numaralar sıfırlandı.');
+    broadcastRoom(room, 'Yeni oyun başlatıldı (1–31)! Önceki numaralar sıfırlandı, skorlar korundu.');
   });
 
   socket.on('close_room', () => {
@@ -291,6 +301,7 @@ io.on('connection', (socket) => {
       room.foundNums.push(n);
       owners[0].active = false;
       owners[0].role = 'safe';
+      owners[0].safeCount = (owners[0].safeCount || 0) + 1;
       eliminationEvent = {
         type: 'found',
         number: n,
@@ -304,6 +315,7 @@ io.on('connection', (socket) => {
       owners.forEach(p => {
         p.active = false;
         p.role = 'safe';
+        p.safeCount = (p.safeCount || 0) + 1;
       });
       eliminationEvent = {
         type: 'clash',
@@ -319,6 +331,7 @@ io.on('connection', (socket) => {
     if (remaining.length === 1) {
       remaining[0].active = false;
       remaining[0].role = 'loser';
+      remaining[0].lossCount = (remaining[0].lossCount || 0) + 1;
       room.phase = 'done';
       loserEvent = {
         loserId: remaining[0].id,
@@ -404,6 +417,7 @@ io.on('connection', (socket) => {
       if (room.phase === 'call' && remaining.length === 1) {
         remaining[0].active = false;
         remaining[0].role = 'loser';
+        remaining[0].lossCount = (remaining[0].lossCount || 0) + 1;
         room.phase = 'done';
         loserEvent = {
           loserId: remaining[0].id,
