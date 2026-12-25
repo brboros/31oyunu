@@ -123,6 +123,19 @@
       animation: loserPulse 1.3s ease-in-out 3;
     }
 
+    .replay-btn {
+      margin-left: 8px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid #fed7aa;
+      background: #450a0a;
+      color: #fff7ed;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      vertical-align: middle;
+    }
+
     .pill.loser {
       border-color: #fdba74 !important;
       background: linear-gradient(135deg, #991b1b, #c2410c);
@@ -254,7 +267,7 @@
 <body>
   <div class="app">
     <div id="lobbyCard" class="card">
-      <h2 style="margin:0 0 10px;">31 Numara — By. Brboros</h2>
+      <h2 style="margin:0 0 10px;">31 Numara — By Brboros</h2>
       <div class="row" style="margin-bottom:8px;">
         <input id="nameInput" placeholder="Adın" />
         <input id="maxInput" type="number" min="2" max="15" value="15" style="max-width:90px;" />
@@ -284,7 +297,10 @@
       <div id="turnLabel" style="margin-top:6px; font-size:14px; color:#93c5fd;"></div>
       <div id="mySecret" class="secret">Kendi numaran: henüz seçilmedi</div>
       <div id="boomBanner" class="boom-banner"></div>
-      <div id="loserBanner" class="loser-banner"></div>
+      <div id="loserBanner" class="loser-banner">
+        <span id="loserBannerText"></span>
+        <button id="replayGameOverBtn" type="button" class="replay-btn">🔁 Tekrar Dinle</button>
+      </div>
       <div id="players" class="players"></div>
       <div id="emojiBar" class="emoji-bar">
         <button type="button" class="emoji-btn" data-emoji="❤️" aria-label="Kalp">❤️</button>
@@ -389,47 +405,53 @@
       } catch (_) {}
     }
 
-    function playApplauseSound() {
+    function playExplosionSound() {
       if (!soundEnabled) return;
       try {
         unlockAudio();
         if (!audioCtx) return;
 
         const now = audioCtx.currentTime;
-        const bursts = [0, 0.07, 0.14, 0.22, 0.30, 0.39, 0.49, 0.60, 0.72];
+        const duration = 0.65;
 
-        bursts.forEach((offset, idx) => {
-          const dur = idx === bursts.length - 1 ? 0.35 : 0.12;
-          const bufferSize = Math.floor(audioCtx.sampleRate * dur);
-          const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
-          const data = buffer.getChannelData(0);
+        const bufferSize = Math.floor(audioCtx.sampleRate * duration);
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.8);
+        }
 
-          for (let i = 0; i < bufferSize; i++) {
-            const env = Math.pow(1 - i / bufferSize, 2.4);
-            data[i] = (Math.random() * 2 - 1) * env;
-          }
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buffer;
 
-          const src = audioCtx.createBufferSource();
-          src.buffer = buffer;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(900, now);
+        filter.frequency.exponentialRampToValueAtTime(90, now + duration);
 
-          const bandpass = audioCtx.createBiquadFilter();
-          bandpass.type = 'bandpass';
-          bandpass.frequency.setValueAtTime(1650 + (idx % 3) * 280, now + offset);
-          bandpass.Q.setValueAtTime(0.9, now + offset);
+        const noiseGain = audioCtx.createGain();
+        noiseGain.gain.setValueAtTime(0.85, now);
+        noiseGain.gain.exponentialRampToValueAtTime(0.01, now + duration);
 
-          const gain = audioCtx.createGain();
-          const peak = idx === bursts.length - 1 ? 0.55 : 0.38;
-          gain.gain.setValueAtTime(0.001, now + offset);
-          gain.gain.linearRampToValueAtTime(peak, now + offset + 0.012);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
+        noise.connect(filter);
+        filter.connect(noiseGain);
+        noiseGain.connect(audioCtx.destination);
 
-          src.connect(bandpass);
-          bandpass.connect(gain);
-          gain.connect(audioCtx.destination);
+        const osc = audioCtx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(140, now);
+        osc.frequency.exponentialRampToValueAtTime(32, now + 0.35);
 
-          src.start(now + offset);
-          src.stop(now + offset + dur + 0.02);
-        });
+        const oscGain = audioCtx.createGain();
+        oscGain.gain.setValueAtTime(0.9, now);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+
+        osc.connect(oscGain);
+        oscGain.connect(audioCtx.destination);
+
+        noise.start(now);
+        osc.start(now);
+        osc.stop(now + 0.42);
       } catch (_) {}
     }
 
@@ -499,13 +521,13 @@
       if (!ev || !ev.at || ev.at === lastBoomAt) return;
       lastBoomAt = ev.at;
 
-      playApplauseSound();
+      playExplosionSound();
       triggerVibration(ev.type === 'clash' ? [180, 70, 240] : [160, 60, 160]);
       highlightedIds = new Set(ev.playerIds || []);
 
       const banner = $('boomBanner');
-      const label = ev.type === 'clash' ? 'ÇAKIŞMA KURTULUŞU!' : 'NUMARA ÇIKTI!';
-      banner.textContent = `👏 ${label} #${ev.number} — ${(ev.names || []).join(', ')} kurtuldu!`;
+      const label = ev.type === 'clash' ? 'ÇAKIŞMA PATLAMASI!' : 'NUMARA ÇIKTI!';
+      banner.textContent = `💥 ${label} #${ev.number} — ${(ev.names || []).join(', ')} kurtuldu!`;
       banner.style.display = 'block';
 
       if (highlightTimer) clearTimeout(highlightTimer);
@@ -523,7 +545,10 @@
       playGameOverMusic();
       triggerVibration([320, 100, 320, 100, 450]);
       const banner = $('loserBanner');
-      banner.textContent = `💀 KAYBETTİ: ${ev.loserName} — Sona kalan kişi oldu!`;
+      const textEl = $('loserBannerText');
+      if (textEl) {
+        textEl.textContent = `💀 KAYBETTİ: ${ev.loserName} — Sona kalan kişi oldu!`;
+      }
       banner.style.display = 'block';
     }
 
@@ -573,6 +598,17 @@
       if (!confirm(`${playerName} adlı oyuncuyu odadan atmak istediğine emin misin?`)) return;
       socket.emit('kick_player', { targetPlayerId });
     }
+
+    $('replayGameOverBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!soundEnabled) {
+        soundEnabled = true;
+        localStorage.setItem(SOUND_KEY, 'true');
+        updateSoundButton();
+      }
+      unlockAudio();
+      playGameOverMusic();
+    });
 
     $('soundBtn')?.addEventListener('click', () => {
       soundEnabled = !soundEnabled;
