@@ -27,7 +27,7 @@ function sampleRandomNumbers(min, max, count) {
     const j = crypto.randomInt(0, i + 1);
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
-  return pool.slice(0, count).sort((a, b) => a - b);
+  return pool.slice(0, count);
 }
 
 function buildBoardNumbers(mode, poolSize = 31) {
