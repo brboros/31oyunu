@@ -12,8 +12,9 @@
     .app { max-width:680px; margin:0 auto; display:grid; gap:12px; }
     .card { background:#1e293b; border-radius:14px; padding:14px; }
     .row { display:flex; gap:8px; flex-wrap:wrap; }
-    input, button { padding:11px 12px; border-radius:10px; border:1px solid #334155; background:#0f172a; color:#fff; font-size:15px; }
+    input, select, button { padding:11px 12px; border-radius:10px; border:1px solid #334155; background:#0f172a; color:#fff; font-size:15px; }
     input { flex:1; min-width:130px; }
+    select { min-width:180px; }
     button { background:#2563eb; border-color:#3b82f6; font-weight:700; cursor:pointer; }
     button.green { background:#10b981; border-color:#34d399; color:#0f172a; }
     button.red { background:#dc2626; border-color:#ef4444; color:#fff; }
@@ -274,6 +275,13 @@
         <input id="maxInput" type="number" min="2" max="15" value="15" style="max-width:90px;" />
       </div>
       <div class="row" style="margin-bottom:8px;">
+        <select id="createModeSelect" aria-label="Oyun Modu">
+          <option value="1-31">Mod 1: 1–31 arası</option>
+          <option value="31-61">Mod 2: 31–61 arası</option>
+          <option value="1-100-31">Mod 3: 1–100 arası (Karışık 31)</option>
+        </select>
+      </div>
+      <div class="row" style="margin-bottom:8px;">
         <input id="createCodeInput" type="text" inputmode="numeric" maxlength="6" placeholder="Oda No (6 rakam)" />
         <button id="createBtn" class="green">Oda Kur</button>
       </div>
@@ -290,6 +298,11 @@
       <div class="row" style="justify-content:space-between; align-items:center;">
         <div><strong>Oda:</strong> <span id="roomCode"></span> · <span id="phaseLabel"></span></div>
         <div class="row">
+          <select id="hostModeSelect" style="display:none; padding:8px 10px; font-size:13px;" aria-label="Mod Seçimi">
+            <option value="1-31">Mod 1: 1–31</option>
+            <option value="31-61">Mod 2: 31–61</option>
+            <option value="1-100-31">Mod 3: 1–100 (Karışık 31)</option>
+          </select>
           <button id="startBtn" class="green" style="display:none; padding:8px 12px;">Oyunu Başlat</button>
           <button id="restartBtn" class="green" style="display:none; padding:8px 12px;">Yeni Oyun</button>
           <button id="closeRoomBtn" class="red" style="display:none; padding:8px 12px;">Odayı Kapat</button>
@@ -684,8 +697,13 @@
       socket.emit('create_room', {
         name: $('nameInput').value,
         maxPlayers: $('maxInput').value,
-        customCode
+        customCode,
+        gameMode: $('createModeSelect').value
       });
+    };
+
+    $('hostModeSelect').onchange = () => {
+      socket.emit('set_game_mode', { gameMode: $('hostModeSelect').value });
     };
 
     $('joinBtn').onclick = () => {
@@ -703,13 +721,13 @@
     $('startBtn').onclick = () => {
       unlockAudio();
       stopGameOverMusic();
-      socket.emit('start_game');
+      socket.emit('start_game', { gameMode: $('hostModeSelect').value });
     };
 
     $('restartBtn').onclick = () => {
       unlockAudio();
       stopGameOverMusic();
-      socket.emit('restart_game');
+      socket.emit('restart_game', { gameMode: $('hostModeSelect').value });
     };
 
     $('closeRoomBtn').onclick = () => {
@@ -749,7 +767,9 @@
       $('lobbyCard').style.display = 'none';
       $('gameCard').style.display = 'block';
       $('roomCode').textContent = room.code;
-      $('phaseLabel').textContent = `Havuz 1–${room.poolSize} · ${room.phase}`;
+      $('phaseLabel').textContent = `Mod: ${room.modeLabel || room.gameMode} (${room.poolSize} sayı) · ${room.phase}`;
+      $('hostModeSelect').value = room.gameMode || '1-31';
+      $('hostModeSelect').style.display = (isHost && (room.phase === 'lobby' || room.phase === 'done')) ? 'inline-block' : 'none';
       $('startBtn').style.display = (isHost && room.phase === 'lobby') ? 'inline-block' : 'none';
       $('restartBtn').style.display = (isHost && room.phase === 'done') ? 'inline-block' : 'none';
       $('closeRoomBtn').style.display = isHost ? 'inline-block' : 'none';
@@ -758,17 +778,17 @@
       if (room.phase === 'choose') {
         $('turnLabel').textContent = you.myNumber !== null
           ? 'Numaran kilitlendi. Diğer oyuncuların seçmesini bekle.'
-          : '1. Aşama: Kendi numaranı seç (sadece sen görürsün, oyun bitene kadar değişmez).';
+          : `1. Aşama: Kendi numaranı seç (${room.modeLabel || room.gameMode}; sadece sen görürsün).`;
       } else if (room.phase === 'call') {
         $('turnLabel').textContent = turnPlayer
           ? (turnPlayer.id === you.id ? 'SIRA SENDE! Ortak tahtadan bir numara işaretle.' : `İşaretleme sırası: ${turnPlayer.name}`)
           : '';
       } else if (room.phase === 'done') {
         $('turnLabel').textContent = isHost
-          ? 'Oyun bitti! Yeni Oyun ile rövanş başlatabilir veya Odayı Kapatabilirsin.'
+          ? 'Oyun bitti! Modu değiştirip veya aynı modda Yeni Oyun başlatabilirsin.'
           : 'Oyun bitti! Oda kurucusunun kararını bekle.';
       } else {
-        $('turnLabel').textContent = `${room.players.length}/${room.maxPlayers} oyuncu lobide.`;
+        $('turnLabel').textContent = `${room.players.length}/${room.maxPlayers} oyuncu lobide · Mod: ${room.modeLabel || room.gameMode}.`;
       }
 
       $('mySecret').textContent = you.myNumber !== null
@@ -825,7 +845,11 @@
 
       const board = $('board');
       board.innerHTML = '';
-      for (let n = 1; n <= room.poolSize; n++) {
+      const numbers = Array.isArray(room.boardNumbers) && room.boardNumbers.length
+        ? room.boardNumbers
+        : Array.from({ length: room.poolSize || 31 }, (_, i) => i + 1);
+
+      numbers.forEach((n) => {
         const btn = document.createElement('div');
         btn.className = 'num';
         btn.textContent = n;
@@ -854,7 +878,7 @@
           }
         };
         board.appendChild(btn);
-      }
+      });
     }
 
     updateSoundButton();
