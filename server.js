@@ -13,14 +13,47 @@ const rooms = new Map();
 const RECONNECT_GRACE_MS = 90 * 1000;
 const lastEmojiAt = new Map();
 const ALLOWED_EMOJIS = new Set(['❤️', '😄', '🔥', '😭', '👌', '💰']);
+const VALID_MODES = new Set(['1-31', '31-61', '1-100-31']);
 
-function createRoom(code, hostId, maxPlayers = 15) {
+function rangeNumbers(start, end) {
+  const arr = [];
+  for (let i = start; i <= end; i++) arr.push(i);
+  return arr;
+}
+
+function sampleRandomNumbers(min, max, count) {
+  const pool = rangeNumbers(min, max);
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count).sort((a, b) => a - b);
+}
+
+function buildBoardNumbers(mode, poolSize = 31) {
+  if (poolSize === 10) return rangeNumbers(1, 10);
+  if (mode === '31-61') return rangeNumbers(31, 61);
+  if (mode === '1-100-31') return sampleRandomNumbers(1, 100, 31);
+  return rangeNumbers(1, 31);
+}
+
+function modeLabel(mode) {
+  if (mode === '31-61') return '31–61';
+  if (mode === '1-100-31') return '1–100 (Karışık 31)';
+  return '1–31';
+}
+
+function createRoom(code, hostId, maxPlayers = 15, gameMode = '1-31') {
+  const mode = VALID_MODES.has(gameMode) ? gameMode : '1-31';
+  const boardNumbers = buildBoardNumbers(mode, 31);
   return {
     code,
     hostId,
     maxPlayers: Math.min(15, Math.max(2, Number(maxPlayers) || 15)),
+    gameMode: mode,
     phase: 'lobby', // 'lobby' | 'choose' | 'call' | 'done'
-    poolSize: 31,
+    poolSize: boardNumbers.length,
+    boardNumbers,
     turnIndex: 0,
     calledNums: [],
     foundNums: [],
@@ -41,8 +74,11 @@ function publicRoomState(room) {
     code: room.code,
     hostId: room.hostId,
     maxPlayers: room.maxPlayers,
+    gameMode: room.gameMode,
+    modeLabel: modeLabel(room.gameMode),
     phase: room.phase,
     poolSize: room.poolSize,
+    boardNumbers: room.boardNumbers,
     calledNums: room.calledNums,
     foundNums: room.foundNums,
     clashNums: room.clashNums,
@@ -89,9 +125,14 @@ function clearDisconnectTimer(player) {
   }
 }
 
-function resetGameState(room) {
+function resetGameState(room, nextMode = null) {
+  if (nextMode && VALID_MODES.has(nextMode)) {
+    room.gameMode = nextMode;
+  }
+  const boardNumbers = buildBoardNumbers(room.gameMode, 31);
+  room.boardNumbers = boardNumbers;
+  room.poolSize = boardNumbers.length;
   room.phase = 'choose';
-  room.poolSize = 31;
   room.turnIndex = 0;
   room.calledNums = [];
   room.foundNums = [];
@@ -132,7 +173,7 @@ io.on('connection', (socket) => {
   let currentRoomCode = null;
   let playerId = null;
 
-  socket.on('create_room', ({ name, maxPlayers, customCode }) => {
+  socket.on('create_room', ({ name, maxPlayers, customCode, gameMode }) => {
     const code = String(customCode || '').trim();
     if (!/^\d{6}$/.test(code)) {
       return socket.emit('error_msg', 'Oda numarası tam 6 haneli ve sadece rakamlardan oluşmalıdır.');
@@ -141,7 +182,7 @@ io.on('connection', (socket) => {
       return socket.emit('error_msg', 'Bu oda numarası zaten kullanımda. Başka bir 6 haneli numara girin.');
     }
 
-    const room = createRoom(code, null, maxPlayers);
+    const room = createRoom(code, null, maxPlayers, gameMode);
     playerId = crypto.randomUUID();
     const token = crypto.randomUUID();
 
@@ -163,7 +204,24 @@ io.on('connection', (socket) => {
     rooms.set(code, room);
     currentRoomCode = code;
     socket.join(code);
-    broadcastRoom(room, `${room.players[0].name} odayı kurdu (Oda No: ${code}).`);
+    broadcastRoom(room, `${room.players[0].name} odayı kurdu (Oda No: ${code}, Mod: ${modeLabel(room.gameMode)}).`);
+  });
+
+  socket.on('set_game_mode', ({ gameMode }) => {
+    const room = rooms.get(currentRoomCode);
+    if (!room || room.hostId !== playerId) {
+      return socket.emit('error_msg', 'Modu yalnızca oda kurucusu değiştirebilir.');
+    }
+    if (!VALID_MODES.has(gameMode)) {
+      return socket.emit('error_msg', 'Geçersiz oyun modu.');
+    }
+    if (room.phase !== 'lobby' && room.phase !== 'done') {
+      return socket.emit('error_msg', 'Oyun devam ederken mod değiştirilemez.');
+    }
+    room.gameMode = gameMode;
+    room.boardNumbers = buildBoardNumbers(gameMode, 31);
+    room.poolSize = room.boardNumbers.length;
+    broadcastRoom(room, `Oyun modu ${modeLabel(gameMode)} olarak güncellendi.`);
   });
 
   socket.on('join_room', ({ code, name }) => {
@@ -219,17 +277,17 @@ io.on('connection', (socket) => {
     broadcastRoom(room, `${player.name} yeniden bağlandı (numarası korundu).`);
   });
 
-  socket.on('start_game', () => {
+  socket.on('start_game', ({ gameMode } = {}) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.hostId !== playerId) return;
     if (room.players.length < 2) return socket.emit('error_msg', 'En az 2 oyuncu gerekli.');
 
-    resetGameState(room);
+    resetGameState(room, gameMode);
     io.to(room.code).emit('stop_game_over_music');
-    broadcastRoom(room, 'Oyun başladı (1–31). Herkes kendi numarasını seçsin.');
+    broadcastRoom(room, `Oyun başladı (${modeLabel(room.gameMode)}). Herkes kendi numarasını seçsin.`);
   });
 
-  socket.on('restart_game', () => {
+  socket.on('restart_game', ({ gameMode } = {}) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.hostId !== playerId) {
       return socket.emit('error_msg', 'Yeni oyunu yalnızca oda kurucusu başlatabilir.');
@@ -239,9 +297,9 @@ io.on('connection', (socket) => {
       return socket.emit('error_msg', 'Yeni oyun için en az 2 bağlı oyuncu gerekli.');
     }
 
-    resetGameState(room);
+    resetGameState(room, gameMode);
     io.to(room.code).emit('stop_game_over_music');
-    broadcastRoom(room, 'Yeni oyun başlatıldı (1–31)! Önceki numaralar sıfırlandı, skorlar korundu.');
+    broadcastRoom(room, `Yeni oyun başlatıldı (${modeLabel(room.gameMode)})! Önceki numaralar sıfırlandı, skorlar korundu.`);
   });
 
   socket.on('close_room', () => {
@@ -326,7 +384,7 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.phase !== 'choose') return;
     const n = Number(num);
-    if (!Number.isInteger(n) || n < 1 || n > room.poolSize) return;
+    if (!Number.isInteger(n) || !room.boardNumbers.includes(n)) return;
 
     const me = room.players.find(p => p.id === playerId);
     if (!me || !me.active) return;
@@ -350,7 +408,7 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.phase !== 'call') return;
     const n = Number(num);
-    if (!Number.isInteger(n) || n < 1 || n > room.poolSize) return;
+    if (!Number.isInteger(n) || !room.boardNumbers.includes(n)) return;
 
     const act = activePlayers(room);
     const caller = act[room.turnIndex % act.length];
@@ -419,7 +477,8 @@ io.on('connection', (socket) => {
       room.phase = 'done';
       msg += ' Aktif oyuncu kalmadı.';
     } else if (remaining.length > 1 && remaining.every(p => p.myNumber === remaining[0].myNumber)) {
-      room.poolSize = 10;
+      room.boardNumbers = rangeNumbers(1, 10);
+      room.poolSize = room.boardNumbers.length;
       room.tieBreakUsed = true;
       room.phase = 'choose';
       room.turnIndex = 0;
