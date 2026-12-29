@@ -357,6 +357,9 @@ io.on('connection', (socket) => {
     if (!caller || caller.id !== playerId) {
       return socket.emit('error_msg', 'Şu an işaretleme sırası sende değil.');
     }
+    if (caller.myNumber === n) {
+      return socket.emit('error_msg', 'Kendi seçtiğin numarayı işaretleyemezsin.');
+    }
     if (room.calledNums.includes(n) || room.foundNums.includes(n) || room.clashNums.includes(n)) {
       return socket.emit('error_msg', 'Bu numara zaten işaretlendi.');
     }
