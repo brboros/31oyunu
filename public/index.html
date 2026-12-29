@@ -23,6 +23,7 @@
     .num { padding:16px 0; text-align:center; border-radius:12px; background:#334155; font-weight:800; font-size:17px; touch-action:manipulation; user-select:none; }
     .num.mine { outline:3px solid #38bdf8; }
     .num.locked-choice { opacity:0.65; }
+    .num.self-disabled { opacity:0.45; cursor:not-allowed; border:1px dashed #94a3b8; }
     .num.called { background:#f59e0b; color:#0f172a; }
     .num.found { background:#10b981; color:#0f172a; }
     .num.clash { background:#ef4444; color:#fff; }
@@ -267,7 +268,7 @@
 <body>
   <div class="app">
     <div id="lobbyCard" class="card">
-      <h2 style="margin:0 0 10px;">31 Numara — By Brboros</h2>
+      <h2 style="margin:0 0 10px;">31 Numara — Online Oda</h2>
       <div class="row" style="margin-bottom:8px;">
         <input id="nameInput" placeholder="Adın" />
         <input id="maxInput" type="number" min="2" max="15" value="15" style="max-width:90px;" />
@@ -547,7 +548,7 @@
       const banner = $('loserBanner');
       const textEl = $('loserBannerText');
       if (textEl) {
-        textEl.textContent = `💀 KAYBETTİ: ${ev.loserName} — Sona kalan kişi oldu!`;
+        textEl.textContent = `💀 KAYBETTİ: ${ev.loserName} — Sonda kalan son kişi oldu!`;
       }
       banner.style.display = 'block';
     }
@@ -832,6 +833,8 @@
         if (room.phase === 'choose' && you.myNumber !== null && you.myNumber !== n) {
           btn.classList.add('locked-choice');
         }
+        const isMyBlockedCall = room.phase === 'call' && you.active && you.myNumber === n;
+        if (isMyBlockedCall) btn.classList.add('self-disabled');
         if (room.clashNums.includes(n)) btn.classList.add('clash');
         else if (room.foundNums.includes(n)) btn.classList.add('found');
         else if (room.calledNums.includes(n)) btn.classList.add('called');
@@ -844,6 +847,9 @@
             }
             socket.emit('pick_my_number', { num: n });
           } else if (room.phase === 'call' && you.active) {
+            if (you.myNumber === n) {
+              return alert('Kendi seçtiğin numarayı işaretleyemezsin.');
+            }
             socket.emit('call_number', { num: n });
           }
         };
