@@ -14,7 +14,7 @@
     .row { display:flex; gap:8px; flex-wrap:wrap; }
     input, select, button { padding:11px 12px; border-radius:10px; border:1px solid #334155; background:#0f172a; color:#fff; font-size:15px; }
     input { flex:1; min-width:130px; }
-    select { min-width:180px; }
+    select { min-width:160px; }
     button { background:#2563eb; border-color:#3b82f6; font-weight:700; cursor:pointer; }
     button.green { background:#10b981; border-color:#34d399; color:#0f172a; }
     button.red { background:#dc2626; border-color:#ef4444; color:#fff; }
@@ -273,12 +273,23 @@
       <div class="row" style="margin-bottom:8px;">
         <input id="nameInput" placeholder="Adın" />
         <input id="maxInput" type="number" min="2" max="15" value="15" style="max-width:90px;" />
+        <select id="joinRoleSelect" aria-label="Giriş Rolü">
+          <option value="player">🎮 Oyuncu</option>
+          <option value="spectator">👀 Seyirci</option>
+        </select>
       </div>
       <div class="row" style="margin-bottom:8px;">
         <select id="createModeSelect" aria-label="Oyun Modu">
           <option value="1-31">Mod 1: 1–31 arası</option>
           <option value="31-61">Mod 2: 31–61 arası</option>
           <option value="1-100-31">Mod 3: 1–100 arası (Karışık 31)</option>
+        </select>
+        <select id="createStakeSelect" aria-label="Kaybedenin İddiası">
+          <option value="Kola">İddia: 🥤 Kola</option>
+          <option value="Cips">İddia: 🥔 Cips</option>
+          <option value="Gofret">İddia: 🧇 Gofret</option>
+          <option value="Soda">İddia: 🫧 Soda</option>
+          <option value="Çikolata">İddia: 🍫 Çikolata</option>
         </select>
       </div>
       <div class="row" style="margin-bottom:8px;">
@@ -303,6 +314,13 @@
             <option value="31-61">Mod 2: 31–61</option>
             <option value="1-100-31">Mod 3: 1–100 (Karışık 31)</option>
           </select>
+          <select id="hostStakeSelect" style="display:none; padding:8px 10px; font-size:13px;" aria-label="İddia Seçimi">
+            <option value="Kola">🥤 Kola</option>
+            <option value="Cips">🥔 Cips</option>
+            <option value="Gofret">🧇 Gofret</option>
+            <option value="Soda">🫧 Soda</option>
+            <option value="Çikolata">🍫 Çikolata</option>
+          </select>
           <button id="startBtn" class="green" style="display:none; padding:8px 12px;">Oyunu Başlat</button>
           <button id="restartBtn" class="green" style="display:none; padding:8px 12px;">Yeni Oyun</button>
           <button id="closeRoomBtn" class="red" style="display:none; padding:8px 12px;">Odayı Kapat</button>
@@ -310,6 +328,9 @@
       </div>
       <div id="turnLabel" style="margin-top:6px; font-size:14px; color:#93c5fd;"></div>
       <div id="mySecret" class="secret">Kendi numaran: henüz seçilmedi</div>
+      <div class="row" style="margin-top:8px;">
+        <button id="toggleRoleBtn" type="button" class="install" style="display:none; flex:1;">🎮 Oyuncu Ol</button>
+      </div>
       <div id="boomBanner" class="boom-banner"></div>
       <div id="loserBanner" class="loser-banner">
         <span id="loserBannerText"></span>
@@ -317,12 +338,11 @@
       </div>
       <div id="players" class="players"></div>
       <div id="emojiBar" class="emoji-bar">
-        <button type="button" class="emoji-btn" data-emoji="❤️" aria-label="Kalp">❤️</button>
-        <button type="button" class="emoji-btn" data-emoji="😄" aria-label="Gülen surat">😄</button>
-        <button type="button" class="emoji-btn" data-emoji="🔥" aria-label="Ateş">🔥</button>
-        <button type="button" class="emoji-btn" data-emoji="😭" aria-label="Ağlama">😭</button>
-        <button type="button" class="emoji-btn" data-emoji="👌" aria-label="Okey">👌</button>
-        <button type="button" class="emoji-btn" data-emoji="💰" aria-label="Para">💰</button>
+        <button type="button" class="emoji-btn" data-emoji="🥤" aria-label="Kola">🥤</button>
+        <button type="button" class="emoji-btn" data-emoji="🥔" aria-label="Cips">🥔</button>
+        <button type="button" class="emoji-btn" data-emoji="🧇" aria-label="Gofret">🧇</button>
+        <button type="button" class="emoji-btn" data-emoji="🫧" aria-label="Soda">🫧</button>
+        <button type="button" class="emoji-btn" data-emoji="🍫" aria-label="Çikolata">🍫</button>
       </div>
       <div class="toggle-row">
         <button id="soundBtn" type="button" class="toggle-btn">🔊 Ses: Açık</button>
@@ -373,6 +393,14 @@
     let lastLoserAt = 0;
     let lastEmojiSentAt = 0;
     let deferredInstallPrompt = null;
+
+    const STAKE_ICONS = {
+      Kola: '🥤',
+      Cips: '🥔',
+      Gofret: '🧇',
+      Soda: '🫧',
+      Çikolata: '🍫'
+    };
 
     function escapeHtml(str) {
       return String(str || '').replace(/[&<>"']/g, ch => ({
@@ -560,8 +588,9 @@
       triggerVibration([320, 100, 320, 100, 450]);
       const banner = $('loserBanner');
       const textEl = $('loserBannerText');
+      const icon = STAKE_ICONS[ev.stake] || '🏆';
       if (textEl) {
-        textEl.textContent = `💀 KAYBETTİ: ${ev.loserName} — Sonda kalan son kişi oldu!`;
+        textEl.textContent = `💀 KAYBETTİ: ${ev.loserName} — İddia: ${icon} ${ev.stake || 'Kola'}`;
       }
       banner.style.display = 'block';
     }
@@ -609,9 +638,14 @@
     }
 
     function kickPlayer(targetPlayerId, playerName) {
-      if (!confirm(`${playerName} adlı oyuncuyu odadan atmak istediğine emin misin?`)) return;
+      if (!confirm(`${playerName} adlı kişiyi odadan atmak istediğine emin misin?`)) return;
       socket.emit('kick_player', { targetPlayerId });
     }
+
+    $('toggleRoleBtn')?.addEventListener('click', () => {
+      unlockAudio();
+      socket.emit('toggle_lobby_role');
+    });
 
     $('replayGameOverBtn')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -698,12 +732,18 @@
         name: $('nameInput').value,
         maxPlayers: $('maxInput').value,
         customCode,
-        gameMode: $('createModeSelect').value
+        gameMode: $('createModeSelect').value,
+        stake: $('createStakeSelect').value,
+        joinRole: $('joinRoleSelect').value
       });
     };
 
     $('hostModeSelect').onchange = () => {
       socket.emit('set_game_mode', { gameMode: $('hostModeSelect').value });
+    };
+
+    $('hostStakeSelect').onchange = () => {
+      socket.emit('set_stake', { stake: $('hostStakeSelect').value });
     };
 
     $('joinBtn').onclick = () => {
@@ -714,20 +754,27 @@
       }
       socket.emit('join_room', {
         code,
-        name: $('nameInput').value
+        name: $('nameInput').value,
+        joinRole: $('joinRoleSelect').value
       });
     };
 
     $('startBtn').onclick = () => {
       unlockAudio();
       stopGameOverMusic();
-      socket.emit('start_game', { gameMode: $('hostModeSelect').value });
+      socket.emit('start_game', {
+        gameMode: $('hostModeSelect').value,
+        stake: $('hostStakeSelect').value
+      });
     };
 
     $('restartBtn').onclick = () => {
       unlockAudio();
       stopGameOverMusic();
-      socket.emit('restart_game', { gameMode: $('hostModeSelect').value });
+      socket.emit('restart_game', {
+        gameMode: $('hostModeSelect').value,
+        stake: $('hostStakeSelect').value
+      });
     };
 
     $('closeRoomBtn').onclick = () => {
@@ -764,18 +811,36 @@
       if (!state) return;
       const { room, you } = state;
       const isHost = room.hostId === you.id;
+      const isSpectator = you.role === 'spectator';
+      const stakeIcon = STAKE_ICONS[room.stake] || '🏆';
+
       $('lobbyCard').style.display = 'none';
       $('gameCard').style.display = 'block';
       $('roomCode').textContent = room.code;
-      $('phaseLabel').textContent = `Mod: ${room.modeLabel || room.gameMode} (${room.poolSize} sayı) · ${room.phase}`;
+      $('phaseLabel').textContent = `Mod: ${room.modeLabel || room.gameMode} · İddia: ${stakeIcon} ${room.stake || 'Kola'} · ${room.phase}`;
       $('hostModeSelect').value = room.gameMode || '1-31';
-      $('hostModeSelect').style.display = (isHost && (room.phase === 'lobby' || room.phase === 'done')) ? 'inline-block' : 'none';
+      $('hostStakeSelect').value = room.stake || 'Kola';
+      const canEditHostSettings = isHost && (room.phase === 'lobby' || room.phase === 'done');
+      $('hostModeSelect').style.display = canEditHostSettings ? 'inline-block' : 'none';
+      $('hostStakeSelect').style.display = canEditHostSettings ? 'inline-block' : 'none';
       $('startBtn').style.display = (isHost && room.phase === 'lobby') ? 'inline-block' : 'none';
       $('restartBtn').style.display = (isHost && room.phase === 'done') ? 'inline-block' : 'none';
       $('closeRoomBtn').style.display = isHost ? 'inline-block' : 'none';
 
+      const toggleRoleBtn = $('toggleRoleBtn');
+      if (toggleRoleBtn) {
+        if (room.phase === 'lobby') {
+          toggleRoleBtn.style.display = 'inline-block';
+          toggleRoleBtn.textContent = isSpectator ? '🎮 Oyuncu Ol' : '👀 Seyirci Ol';
+        } else {
+          toggleRoleBtn.style.display = 'none';
+        }
+      }
+
       const turnPlayer = room.players.find(p => p.id === room.currentTurnPlayerId);
-      if (room.phase === 'choose') {
+      if (isSpectator) {
+        $('turnLabel').textContent = '👀 Seyirci modundasın: oyunu ve tepkileri canlı izliyorsun.';
+      } else if (room.phase === 'choose') {
         $('turnLabel').textContent = you.myNumber !== null
           ? 'Numaran kilitlendi. Diğer oyuncuların seçmesini bekle.'
           : `1. Aşama: Kendi numaranı seç (${room.modeLabel || room.gameMode}; sadece sen görürsün).`;
@@ -785,15 +850,17 @@
           : '';
       } else if (room.phase === 'done') {
         $('turnLabel').textContent = isHost
-          ? 'Oyun bitti! Modu değiştirip veya aynı modda Yeni Oyun başlatabilirsin.'
+          ? 'Oyun bitti! Mod/iddia değiştirip veya Yeni Oyun başlatabilirsin.'
           : 'Oyun bitti! Oda kurucusunun kararını bekle.';
       } else {
-        $('turnLabel').textContent = `${room.players.length}/${room.maxPlayers} oyuncu lobide · Mod: ${room.modeLabel || room.gameMode}.`;
+        $('turnLabel').textContent = `${room.players.length}/${room.maxPlayers} kişi odada · İddia: ${stakeIcon} ${room.stake}.`;
       }
 
-      $('mySecret').textContent = you.myNumber !== null
-        ? `🔒 Kendi numaran (kilitli, sadece sana özel): #${you.myNumber}`
-        : 'Kendi numaran: henüz seçilmedi';
+      $('mySecret').textContent = isSpectator
+        ? '👀 Seyirci rolündesin (numara seçilmez)'
+        : (you.myNumber !== null
+          ? `🔒 Kendi numaran (kilitli, sadece sana özel): #${you.myNumber}`
+          : 'Kendi numaran: henüz seçilmedi');
 
       const playersEl = $('players');
       playersEl.innerHTML = room.players.map(p => {
@@ -801,13 +868,15 @@
         const offClass = !p.connected ? 'offline' : '';
         const glowClass = highlightedIds.has(p.id) ? 'eliminated-glow' : '';
         const isLoser = room.phase === 'done' && p.role === 'loser';
-        const isSafeWinner = !p.active && (p.role === 'safe' || p.role === 'winner');
+        const isSafeWinner = !p.active && p.role === 'safe';
         const loserClass = isLoser ? 'loser' : '';
         const winnerClass = isSafeWinner ? 'safe-winner' : '';
-        const prefix = isLoser ? '💀 ' : (isSafeWinner ? '✅ ' : '');
-        const tag = !p.active
-          ? (p.role === 'loser' ? 'kaybetti' : 'kurtuldu/seyirci')
-          : (p.hasPicked ? 'seçti' : 'bekliyor');
+        const prefix = isLoser ? '💀 ' : (isSafeWinner ? '✅ ' : (p.role === 'spectator' ? '👀 ' : ''));
+        const tag = p.role === 'spectator'
+          ? 'seyirci'
+          : (!p.active
+            ? (p.role === 'loser' ? 'kaybetti' : 'kurtuldu')
+            : (p.hasPicked ? 'seçti' : 'bekliyor'));
         const connTag = !p.connected ? ' · kopuk' : '';
         const safeName = escapeHtml(p.name);
         const kickHtml = (isHost && p.id !== you.id)
@@ -833,10 +902,11 @@
 
       $('scoreboardBody').innerHTML = sortedScores.map((p, idx) => {
         const isMe = p.id === you.id ? ' (sen)' : '';
+        const roleBadge = p.role === 'spectator' ? ' 👀' : '';
         return `
           <tr>
             <td>${idx + 1}</td>
-            <td>${escapeHtml(p.name)}${isMe}</td>
+            <td>${escapeHtml(p.name)}${roleBadge}${isMe}</td>
             <td class="score-safe">✅ ${p.safeCount || 0}</td>
             <td class="score-loss">💀 ${p.lossCount || 0}</td>
           </tr>
@@ -853,11 +923,11 @@
         const btn = document.createElement('div');
         btn.className = 'num';
         btn.textContent = n;
-        if (you.myNumber === n) btn.classList.add('mine');
-        if (room.phase === 'choose' && you.myNumber !== null && you.myNumber !== n) {
+        if (!isSpectator && you.myNumber === n) btn.classList.add('mine');
+        if (!isSpectator && room.phase === 'choose' && you.myNumber !== null && you.myNumber !== n) {
           btn.classList.add('locked-choice');
         }
-        const isMyBlockedCall = room.phase === 'call' && you.active && you.myNumber === n;
+        const isMyBlockedCall = !isSpectator && room.phase === 'call' && you.active && you.myNumber === n;
         if (isMyBlockedCall) btn.classList.add('self-disabled');
         if (room.clashNums.includes(n)) btn.classList.add('clash');
         else if (room.foundNums.includes(n)) btn.classList.add('found');
@@ -865,6 +935,7 @@
 
         btn.onclick = () => {
           unlockAudio();
+          if (isSpectator) return;
           if (room.phase === 'choose' && you.active) {
             if (you.myNumber !== null) {
               return alert('Numaran kilitlendi; oyun sonuçlanana kadar değiştiremezsin.');
