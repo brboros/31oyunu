@@ -12,8 +12,9 @@ app.use(express.static('public'));
 const rooms = new Map();
 const RECONNECT_GRACE_MS = 90 * 1000;
 const lastEmojiAt = new Map();
-const ALLOWED_EMOJIS = new Set(['❤️', '😄', '🔥', '😭', '👌', '💰']);
+const ALLOWED_EMOJIS = new Set(['🥤', '🥔', '🧇', '🫧', '🍫']);
 const VALID_MODES = new Set(['1-31', '31-61', '1-100-31']);
+const VALID_STAKES = new Set(['Kola', 'Cips', 'Gofret', 'Soda', 'Çikolata']);
 
 function rangeNumbers(start, end) {
   const arr = [];
@@ -43,7 +44,11 @@ function modeLabel(mode) {
   return '1–31';
 }
 
-function createRoom(code, hostId, maxPlayers = 15, gameMode = '1-31') {
+function normalizeStake(stake) {
+  return VALID_STAKES.has(stake) ? stake : 'Kola';
+}
+
+function createRoom(code, hostId, maxPlayers = 15, gameMode = '1-31', stake = 'Kola') {
   const mode = VALID_MODES.has(gameMode) ? gameMode : '1-31';
   const boardNumbers = buildBoardNumbers(mode, 31);
   return {
@@ -51,6 +56,7 @@ function createRoom(code, hostId, maxPlayers = 15, gameMode = '1-31') {
     hostId,
     maxPlayers: Math.min(15, Math.max(2, Number(maxPlayers) || 15)),
     gameMode: mode,
+    stake: normalizeStake(stake),
     phase: 'lobby', // 'lobby' | 'choose' | 'call' | 'done'
     poolSize: boardNumbers.length,
     boardNumbers,
@@ -59,7 +65,7 @@ function createRoom(code, hostId, maxPlayers = 15, gameMode = '1-31') {
     foundNums: [],
     clashNums: [],
     tieBreakUsed: false,
-    players: [] // { id, token, socketId, name, active, connected, disconnectTimer, role, myNumber, safeCount, lossCount }
+    players: [] // { id, token, socketId, name, active, connected, disconnectTimer, role, lobbySpectator, myNumber, safeCount, lossCount }
   };
 }
 
@@ -76,6 +82,7 @@ function publicRoomState(room) {
     maxPlayers: room.maxPlayers,
     gameMode: room.gameMode,
     modeLabel: modeLabel(room.gameMode),
+    stake: room.stake,
     phase: room.phase,
     poolSize: room.poolSize,
     boardNumbers: room.boardNumbers,
@@ -125,9 +132,12 @@ function clearDisconnectTimer(player) {
   }
 }
 
-function resetGameState(room, nextMode = null) {
+function resetGameState(room, nextMode = null, nextStake = null) {
   if (nextMode && VALID_MODES.has(nextMode)) {
     room.gameMode = nextMode;
+  }
+  if (nextStake && VALID_STAKES.has(nextStake)) {
+    room.stake = nextStake;
   }
   const boardNumbers = buildBoardNumbers(room.gameMode, 31);
   room.boardNumbers = boardNumbers;
@@ -138,10 +148,12 @@ function resetGameState(room, nextMode = null) {
   room.foundNums = [];
   room.clashNums = [];
   room.tieBreakUsed = false;
+
   room.players.forEach(p => {
     clearDisconnectTimer(p);
-    p.active = true;
-    p.role = 'active';
+    const staysSpectator = Boolean(p.lobbySpectator);
+    p.active = !staysSpectator;
+    p.role = staysSpectator ? 'spectator' : 'active';
     p.myNumber = null;
     if (typeof p.safeCount !== 'number') p.safeCount = 0;
     if (typeof p.lossCount !== 'number') p.lossCount = 0;
@@ -173,7 +185,7 @@ io.on('connection', (socket) => {
   let currentRoomCode = null;
   let playerId = null;
 
-  socket.on('create_room', ({ name, maxPlayers, customCode, gameMode }) => {
+  socket.on('create_room', ({ name, maxPlayers, customCode, gameMode, stake, joinRole }) => {
     const code = String(customCode || '').trim();
     if (!/^\d{6}$/.test(code)) {
       return socket.emit('error_msg', 'Oda numarası tam 6 haneli ve sadece rakamlardan oluşmalıdır.');
@@ -182,7 +194,8 @@ io.on('connection', (socket) => {
       return socket.emit('error_msg', 'Bu oda numarası zaten kullanımda. Başka bir 6 haneli numara girin.');
     }
 
-    const room = createRoom(code, null, maxPlayers, gameMode);
+    const isSpectator = joinRole === 'spectator';
+    const room = createRoom(code, null, maxPlayers, gameMode, stake);
     playerId = crypto.randomUUID();
     const token = crypto.randomUUID();
 
@@ -192,10 +205,11 @@ io.on('connection', (socket) => {
       token,
       socketId: socket.id,
       name: (name || 'Oyuncu 1').trim().slice(0, 20),
-      active: true,
+      active: !isSpectator,
       connected: true,
       disconnectTimer: null,
-      role: 'active',
+      role: isSpectator ? 'spectator' : 'active',
+      lobbySpectator: isSpectator,
       myNumber: null,
       safeCount: 0,
       lossCount: 0
@@ -204,7 +218,10 @@ io.on('connection', (socket) => {
     rooms.set(code, room);
     currentRoomCode = code;
     socket.join(code);
-    broadcastRoom(room, `${room.players[0].name} odayı kurdu (Oda No: ${code}, Mod: ${modeLabel(room.gameMode)}).`);
+    broadcastRoom(
+      room,
+      `${room.players[0].name} odayı ${isSpectator ? 'seyirci olarak ' : ''}kurdu (Oda: ${code}, Mod: ${modeLabel(room.gameMode)}, İddia: ${room.stake}).`
+    );
   });
 
   socket.on('set_game_mode', ({ gameMode }) => {
@@ -224,7 +241,22 @@ io.on('connection', (socket) => {
     broadcastRoom(room, `Oyun modu ${modeLabel(gameMode)} olarak güncellendi.`);
   });
 
-  socket.on('join_room', ({ code, name }) => {
+  socket.on('set_stake', ({ stake }) => {
+    const room = rooms.get(currentRoomCode);
+    if (!room || room.hostId !== playerId) {
+      return socket.emit('error_msg', 'İddiayı yalnızca oda kurucusu seçebilir.');
+    }
+    if (!VALID_STAKES.has(stake)) {
+      return socket.emit('error_msg', 'Geçersiz iddia seçeneği.');
+    }
+    if (room.phase !== 'lobby' && room.phase !== 'done') {
+      return socket.emit('error_msg', 'Oyun devam ederken iddia değiştirilemez.');
+    }
+    room.stake = stake;
+    broadcastRoom(room, `Kaybedenin iddiası "${stake}" olarak belirlendi.`);
+  });
+
+  socket.on('join_room', ({ code, name, joinRole }) => {
     const cleanCode = String(code || '').trim();
     if (!/^\d{6}$/.test(cleanCode)) {
       return socket.emit('error_msg', 'Oda numarası 6 haneli rakam olmalıdır.');
@@ -232,9 +264,10 @@ io.on('connection', (socket) => {
 
     const room = rooms.get(cleanCode);
     if (!room) return socket.emit('error_msg', 'Oda bulunamadı.');
-    if (room.phase !== 'lobby') return socket.emit('error_msg', 'Oyun başladı, yeni oyuncu alınmıyor.');
-    if (room.players.length >= room.maxPlayers) return socket.emit('error_msg', 'Oda dolu (maks. 15 oyuncu).');
+    if (room.phase !== 'lobby') return socket.emit('error_msg', 'Oyun başladı, yeni kişi alınmıyor.');
+    if (room.players.length >= room.maxPlayers) return socket.emit('error_msg', 'Oda dolu (maks. 15 kişi).');
 
+    const isSpectator = joinRole === 'spectator';
     playerId = crypto.randomUUID();
     const token = crypto.randomUUID();
     const player = {
@@ -242,10 +275,11 @@ io.on('connection', (socket) => {
       token,
       socketId: socket.id,
       name: (name || `Oyuncu ${room.players.length + 1}`).trim().slice(0, 20),
-      active: true,
+      active: !isSpectator,
       connected: true,
       disconnectTimer: null,
-      role: 'active',
+      role: isSpectator ? 'spectator' : 'active',
+      lobbySpectator: isSpectator,
       myNumber: null,
       safeCount: 0,
       lossCount: 0
@@ -254,7 +288,29 @@ io.on('connection', (socket) => {
     room.players.push(player);
     currentRoomCode = cleanCode;
     socket.join(cleanCode);
-    broadcastRoom(room, `${player.name} odaya katıldı.`);
+    broadcastRoom(room, `${player.name} odaya ${isSpectator ? 'seyirci olarak ' : 'oyuncu olarak '}katıldı.`);
+  });
+
+  socket.on('toggle_lobby_role', () => {
+    const room = rooms.get(currentRoomCode);
+    if (!room) return;
+    if (room.phase !== 'lobby') {
+      return socket.emit('error_msg', 'Rol değişikliği yalnızca oyun başlamadan önce lobide yapılabilir.');
+    }
+
+    const me = room.players.find(p => p.id === playerId);
+    if (!me) return;
+
+    const nextSpectator = !me.lobbySpectator;
+    me.lobbySpectator = nextSpectator;
+    me.role = nextSpectator ? 'spectator' : 'active';
+    me.active = !nextSpectator;
+    me.myNumber = null;
+
+    broadcastRoom(
+      room,
+      `${me.name} lobide rolünü ${nextSpectator ? 'Seyirci 👀' : 'Oyuncu 🎮'} olarak değiştirdi.`
+    );
   });
 
   socket.on('rejoin_room', ({ code, token }) => {
@@ -274,32 +330,39 @@ io.on('connection', (socket) => {
     currentRoomCode = cleanCode;
     socket.join(cleanCode);
 
-    broadcastRoom(room, `${player.name} yeniden bağlandı (numarası korundu).`);
+    broadcastRoom(room, `${player.name} yeniden bağlandı.`);
   });
 
-  socket.on('start_game', ({ gameMode } = {}) => {
+  socket.on('start_game', ({ gameMode, stake } = {}) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.hostId !== playerId) return;
-    if (room.players.length < 2) return socket.emit('error_msg', 'En az 2 oyuncu gerekli.');
 
-    resetGameState(room, gameMode);
+    if (stake && VALID_STAKES.has(stake)) room.stake = stake;
+    if (gameMode && VALID_MODES.has(gameMode)) room.gameMode = gameMode;
+
+    const participantCount = room.players.filter(p => !p.lobbySpectator).length;
+    if (participantCount < 2) {
+      return socket.emit('error_msg', 'Oyun için en az 2 oyuncu gerekli (seyirciler sayılmaz).');
+    }
+
+    resetGameState(room, room.gameMode, room.stake);
     io.to(room.code).emit('stop_game_over_music');
-    broadcastRoom(room, `Oyun başladı (${modeLabel(room.gameMode)}). Herkes kendi numarasını seçsin.`);
+    broadcastRoom(room, `Oyun başladı (${modeLabel(room.gameMode)}, İddia: ${room.stake}). Oyuncular numarasını seçsin.`);
   });
 
-  socket.on('restart_game', ({ gameMode } = {}) => {
+  socket.on('restart_game', ({ gameMode, stake } = {}) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.hostId !== playerId) {
       return socket.emit('error_msg', 'Yeni oyunu yalnızca oda kurucusu başlatabilir.');
     }
-    const connectedCount = room.players.filter(p => p.connected).length;
-    if (connectedCount < 2) {
+    const connectedParticipants = room.players.filter(p => p.connected && !p.lobbySpectator).length;
+    if (connectedParticipants < 2) {
       return socket.emit('error_msg', 'Yeni oyun için en az 2 bağlı oyuncu gerekli.');
     }
 
-    resetGameState(room, gameMode);
+    resetGameState(room, gameMode, stake);
     io.to(room.code).emit('stop_game_over_music');
-    broadcastRoom(room, `Yeni oyun başlatıldı (${modeLabel(room.gameMode)})! Önceki numaralar sıfırlandı, skorlar korundu.`);
+    broadcastRoom(room, `Yeni oyun başladı (${modeLabel(room.gameMode)}, İddia: ${room.stake})! Skorlar korundu.`);
   });
 
   socket.on('close_room', () => {
@@ -356,12 +419,13 @@ io.on('connection', (socket) => {
       loserEvent = {
         loserId: remaining[0].id,
         loserName: remaining[0].name,
+        stake: room.stake,
         poolSize: room.poolSize,
         at: Date.now()
       };
       broadcastRoom(
         room,
-        `${target.name} odadan atıldı. Sonda kalan ${remaining[0].name} kaybetti!`,
+        `${target.name} odadan atıldı. Sonda kalan ${remaining[0].name} kaybetti! İddia: ${room.stake}.`,
         null,
         loserEvent
       );
@@ -387,7 +451,7 @@ io.on('connection', (socket) => {
     if (!Number.isInteger(n) || !room.boardNumbers.includes(n)) return;
 
     const me = room.players.find(p => p.id === playerId);
-    if (!me || !me.active) return;
+    if (!me || !me.active || me.role === 'spectator') return;
 
     if (me.myNumber !== null) {
       return socket.emit('error_msg', 'Seçtiğin numara kilitlendi; oyun sonuçlanana kadar değiştiremezsin.');
@@ -469,10 +533,11 @@ io.on('connection', (socket) => {
       loserEvent = {
         loserId: remaining[0].id,
         loserName: remaining[0].name,
+        stake: room.stake,
         poolSize: room.poolSize,
         at: Date.now()
       };
-      msg += ` OYUN BİTTİ! Sonda kalan ${remaining[0].name} kaybetti!`;
+      msg += ` OYUN BİTTİ! Sonda kalan ${remaining[0].name} kaybetti! İddia: ${room.stake}.`;
     } else if (remaining.length === 0) {
       room.phase = 'done';
       msg += ' Aktif oyuncu kalmadı.';
@@ -556,10 +621,11 @@ io.on('connection', (socket) => {
         loserEvent = {
           loserId: remaining[0].id,
           loserName: remaining[0].name,
+          stake: room.stake,
           poolSize: room.poolSize,
           at: Date.now()
         };
-        broadcastRoom(room, `${p.name} geri dönmedi. Sonda kalan ${remaining[0].name} kaybetti!`, null, loserEvent);
+        broadcastRoom(room, `${p.name} geri dönmedi. Sonda kalan ${remaining[0].name} kaybetti! İddia: ${room.stake}.`, null, loserEvent);
       } else {
         if (remaining.length > 0) {
           room.turnIndex = room.turnIndex % remaining.length;
